@@ -118,6 +118,10 @@ export const ProductInputSchema = z.object({
   packQty: z.coerce.number().int().min(0).max(100_000).default(0),
   /** Price of ONE pack. */
   packPrice: moneyField("pack price").default(0),
+  rollQty: z.coerce.number().int().min(0).max(100_000).default(0),
+  rollPrice: moneyField("roll price").default(0),
+  cartonQty: z.coerce.number().int().min(0).max(100_000).default(0),
+  cartonPrice: moneyField("carton price").default(0),
 
   minStock: quantityField.default(0),
   /** Quantity at the branch on create. Ignored on edit — stock moves via the ledger. */
@@ -175,6 +179,10 @@ export function productBusinessRules(input: {
   wholesaleMinQty?: number;
   packQty?: number;
   packPrice?: number;
+  rollQty?: number;
+  rollPrice?: number;
+  cartonQty?: number;
+  cartonPrice?: number;
   trackExpiry?: boolean;
   expiryDate?: Date | null;
   name?: string;
@@ -198,16 +206,25 @@ export function productBusinessRules(input: {
   if (wholesale > 0 && selling > 0 && wholesale > selling * lotQty) {
     problems.wholesalePrice = `One wholesale (${lotQty}) costs more than buying ${lotQty} one by one. Enter the price for all ${lotQty} together.`;
   }
-  const packQty = input.packQty ?? 0;
-  const packPrice = input.packPrice ?? 0;
-  if (packQty === 1) {
-    problems.packQty = "A pack needs at least 2 in it. Use 0 if you don't sell this by the pack.";
-  } else if (packQty >= 2 && packPrice === 0) {
-    problems.packPrice = "Enter the price of one whole pack.";
-  } else if (packPrice > 0 && packQty < 2) {
-    problems.packQty = "How many are in one pack?";
-  } else if (packPrice > 0 && selling > 0 && packPrice > selling * packQty) {
-    problems.packPrice = `One pack costs more than buying ${packQty} one by one. Enter the price for the whole pack.`;
+  // Packs, rolls and cartons follow the same rules: at least 2 in one, a price
+  // for the whole thing, and not dearer than buying them one by one.
+  const bulk: [string, string, number, number][] = [
+    ["pack", "pack", input.packQty ?? 0, input.packPrice ?? 0],
+    ["roll", "roll", input.rollQty ?? 0, input.rollPrice ?? 0],
+    ["carton", "carton", input.cartonQty ?? 0, input.cartonPrice ?? 0],
+  ];
+  for (const [key, name, qty, price] of bulk) {
+    const qtyField = `${key}Qty`;
+    const priceField = `${key}Price`;
+    if (qty === 1) {
+      problems[qtyField] = `A ${name} needs at least 2 in it. Leave it empty if you don't sell by the ${name}.`;
+    } else if (qty >= 2 && price === 0) {
+      problems[priceField] = `Enter the price of one whole ${name}.`;
+    } else if (price > 0 && qty < 2) {
+      problems[qtyField] = `How many are in one ${name}?`;
+    } else if (price > 0 && selling > 0 && price > selling * qty) {
+      problems[priceField] = `One ${name} costs more than buying ${qty} one by one. Enter the price for the whole ${name}.`;
+    }
   }
 
   if (cost > 0 && selling === 0) {

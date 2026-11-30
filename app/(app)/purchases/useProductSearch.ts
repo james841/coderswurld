@@ -11,6 +11,8 @@ export interface PickProduct {
   costPriceKobo: number;
   /** Units in one pack, 0 = none. Missing from older lookups. */
   packQty?: number;
+  rollQty?: number;
+  cartonQty?: number;
   trackExpiry?: boolean;
 }
 

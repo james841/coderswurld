@@ -75,6 +75,8 @@ export default async function NewPurchasePage({
         unit: true,
         costPriceKobo: true,
         packQty: true,
+        rollQty: true,
+        cartonQty: true,
         trackExpiry: true,
       },
     }),

@@ -61,14 +61,14 @@ interface LineDraft {
   name: string;
   sku: string;
   unit: string;
-  /** Pieces, or packs when byPack. */
+  /** How many were bought, counted in `buyAs` (pieces, packs, rolls or cartons). */
   qty: string;
-  /** Cost price of ONE piece, or of one pack when byPack (naira, as typed). */
+  /** What ALL of them cost together, as on the invoice (naira, as typed). */
   unitCost: string;
-  /** Units in one pack (0 = product has no pack). */
-  packQty: number;
-  /** Received in packs ("3 cartons of 12") rather than pieces. */
-  byPack: boolean;
+  /** Pieces in one pack, roll and carton (0 = not sold that way). */
+  sizes: { PACK: number; ROLL: number; CARTON: number };
+  /** Counted in pieces, or in packs/rolls/cartons. */
+  buyAs: "UNIT" | "PACK" | "ROLL" | "CARTON";
   /** The cost price on file, to show next to the box. */
   lastCostKobo: number;
   trackExpiry: boolean;
@@ -126,9 +126,10 @@ export function NewPurchaseClient({
           sku: p.sku,
           unit: p.unit,
           qty: String(n),
-          unitCost: p.costPriceKobo > 0 ? String(p.costPriceKobo / 100) : "",
-          packQty: p.packQty ?? 0,
-          byPack: false,
+          // The whole line's cost: what the last price would make it.
+          unitCost: p.costPriceKobo > 0 ? String((p.costPriceKobo * n) / 100) : "",
+          sizes: { PACK: p.packQty ?? 0, ROLL: p.rollQty ?? 0, CARTON: p.cartonQty ?? 0 },
+          buyAs: "UNIT",
           lastCostKobo: p.costPriceKobo,
           trackExpiry: Boolean(p.trackExpiry),
           batchNo: "",
@@ -160,7 +161,8 @@ export function NewPurchaseClient({
 
   // ── Live money ──────────────────────────────────────────────────────────────
   const lineTotals = useMemo(
-    () => lines.map((l) => Math.round(kobo(l.unitCost) * qty(l.qty))),
+    // The cost typed IS the line total: "24 pieces for ₦6,000".
+    () => lines.map((l) => kobo(l.unitCost)),
     [lines],
   );
   const subtotalKobo = lineTotals.reduce((s, v) => s + v, 0);
@@ -187,9 +189,9 @@ export function NewPurchaseClient({
           sku: p.sku,
           unit: p.unit,
           qty: "1",
-          unitCost: p.costPriceKobo > 0 ? String(p.costPriceKobo / 100) : "",
-          packQty: p.packQty ?? 0,
-          byPack: false,
+          unitCost: "",
+          sizes: { PACK: p.packQty ?? 0, ROLL: p.rollQty ?? 0, CARTON: p.cartonQty ?? 0 },
+          buyAs: "UNIT",
           lastCostKobo: p.costPriceKobo,
           trackExpiry: Boolean(p.trackExpiry),
           batchNo: "",
@@ -292,9 +294,11 @@ export function NewPurchaseClient({
       // at ₦450 each. Stock and cost are always kept per piece.
       lines: lines.map((l) => ({
         productId: l.productId,
-        quantity: l.byPack && l.packQty >= 2 ? qty(l.qty) * l.packQty : qty(l.qty),
-        unitCostKobo:
-          l.byPack && l.packQty >= 2 ? Math.round(kobo(l.unitCost) / l.packQty) : kobo(l.unitCost),
+        quantity: piecesOf(l),
+        // Cost of one piece, worked out from the total; the total itself is
+        // sent too, so the purchase adds up to exactly what was typed.
+        unitCostKobo: piecesOf(l) > 0 ? Math.round(kobo(l.unitCost) / piecesOf(l)) : 0,
+        lineTotalKobo: kobo(l.unitCost),
         batchNo: l.batchNo.trim() || undefined,
         expiryDate: l.expiryDate || undefined,
       })),
@@ -438,11 +442,10 @@ export function NewPurchaseClient({
             </div>
           ) : (
             <ul className="mt-3 divide-y divide-hairline">
-              {lines.map((l, i) => (
+              {lines.map((l) => (
                 <LineRow
                   key={l.productId}
                   line={l}
-                  lineTotalKobo={lineTotals[i]}
                   onChange={(patch) => updateLine(l.productId, patch)}
                   onRemove={() => removeLine(l.productId)}
                 />
@@ -693,12 +696,10 @@ function ProductSearch({
 
 function LineRow({
   line,
-  lineTotalKobo,
   onChange,
   onRemove,
 }: {
   line: LineDraft;
-  lineTotalKobo: number;
   onChange: (patch: Partial<LineDraft>) => void;
   onRemove: () => void;
 }) {
@@ -719,36 +720,32 @@ function LineRow({
         </button>
       </div>
 
-      {/* Bought by the pack? Count packs and enter the pack's cost; the
-          pieces and the cost of each piece are worked out underneath. */}
-      {line.packQty >= 2 ? (
-        <div className="mt-2 inline-flex rounded-lg border border-hairline bg-canvas p-0.5 text-xs font-semibold">
-          {[false, true].map((pack) => (
-            <button
-              key={String(pack)}
-              type="button"
-              aria-pressed={line.byPack === pack}
-              onClick={() => {
-                if (line.byPack === pack) return;
-                // Keep the same cost: ₦450 a piece is ₦5,400 a pack of 12.
-                const c = kobo(line.unitCost);
-                const next = c > 0 ? (pack ? c * line.packQty : Math.round(c / line.packQty)) : 0;
-                onChange({ byPack: pack, unitCost: next > 0 ? String(next / 100) : line.unitCost });
-              }}
-              className={`rounded-md px-2.5 py-1 transition ${
-                line.byPack === pack ? "bg-navy-700 text-white" : "text-ink-500 hover:text-ink-900"
-              }`}
-            >
-              {pack ? `In packs of ${line.packQty}` : `In ${line.unit || "pieces"}`}
-            </button>
-          ))}
+      {/* Bought in packs, rolls or cartons? Count those; the pieces and
+          the cost of each piece are worked out underneath. */}
+      {(["PACK", "ROLL", "CARTON"] as const).some((u) => line.sizes[u] >= 2) ? (
+        <div className="mt-2 inline-flex flex-wrap rounded-lg border border-hairline bg-canvas p-0.5 text-xs font-semibold">
+          {(["UNIT", "PACK", "ROLL", "CARTON"] as const)
+            .filter((u) => u === "UNIT" || line.sizes[u] >= 2)
+            .map((u) => (
+              <button
+                key={u}
+                type="button"
+                aria-pressed={line.buyAs === u}
+                onClick={() => onChange({ buyAs: u })}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  line.buyAs === u ? "bg-navy-700 text-white" : "text-ink-500 hover:text-ink-900"
+                }`}
+              >
+                {u === "UNIT" ? `In ${line.unit || "pieces"}` : `In ${u.toLowerCase()}s of ${line.sizes[u]}`}
+              </button>
+            ))}
         </div>
       ) : null}
 
-      <div className="mt-2 grid grid-cols-2 items-end gap-3 sm:grid-cols-[8rem_11rem_11rem_1fr]">
+      <div className="mt-2 grid grid-cols-2 items-end gap-3 sm:grid-cols-[8rem_12rem_11rem_1fr]">
         <label>
           <span className="mb-1 block text-xs font-semibold text-ink-700">
-            {line.byPack ? "Packs" : `Pieces (${line.unit || "pcs"})`}
+            {line.buyAs === "UNIT" ? `Quantity (${line.unit || "pcs"})` : `How many ${line.buyAs.toLowerCase()}s`}
           </span>
           <input
             className="input h-10"
@@ -761,14 +758,8 @@ function LineRow({
         </label>
 
         <label>
-          <span className="mb-1 block text-xs font-semibold text-ink-700">
-            {line.byPack ? "Cost price (one pack)" : "Cost price (each)"}
-          </span>
-          <MoneyInput
-            value={line.unitCost}
-            onChange={(v) => onChange({ unitCost: v })}
-            height="h-10"
-          />
+          <span className="mb-1 block text-xs font-semibold text-ink-700">Total cost (for all of them)</span>
+          <MoneyInput value={line.unitCost} onChange={(v) => onChange({ unitCost: v })} height="h-10" />
         </label>
 
         <label>
@@ -784,25 +775,27 @@ function LineRow({
         </label>
 
         <div className="pb-1 text-right">
-          <span className="block text-xs text-ink-500">Line total</span>
+          <span className="block text-xs text-ink-500">Cost of one</span>
           <span className="tabular text-sm font-semibold text-ink-900">
-            {formatNaira(lineTotalKobo)}
+            {piecesOf(line) > 0 && kobo(line.unitCost) > 0
+              ? formatNaira(Math.round(kobo(line.unitCost) / piecesOf(line)))
+              : "-"}
           </span>
         </div>
       </div>
 
       <p className="mt-1.5 text-xs text-ink-500">
-        {line.byPack && line.packQty >= 2 && qty(line.qty) > 0 ? (
+        {piecesOf(line) > 0 ? (
           <>
-            {fmtNum(qty(line.qty))} packs × {line.packQty} ={" "}
+            {line.buyAs !== "UNIT" ? `${fmtNum(qty(line.qty))} ${line.buyAs.toLowerCase()}s × ${line.sizes[line.buyAs]} = ` : ""}
             <strong className="text-ink-800">
-              {fmtNum(qty(line.qty) * line.packQty)} {line.unit || "pcs"}
-            </strong>
-            {kobo(line.unitCost) > 0 ? ` at ${formatNaira(Math.round(kobo(line.unitCost) / line.packQty))} each` : ""}
-            {". "}
+              {fmtNum(piecesOf(line))} {line.unit || "pcs"}
+            </strong>{" "}
+            added to stock.{" "}
           </>
         ) : null}
-        {line.lastCostKobo > 0 ? `Cost on file: ${formatNaira(line.lastCostKobo)} each.` : "No cost price on file yet."}
+        {line.lastCostKobo > 0 ? `Cost on file: ${formatNaira(line.lastCostKobo)} each.` : "No cost price on file yet."}{" "}
+        The new cost per piece is saved on the product. Change selling prices on the product page.
       </p>
 
       {line.showBatch ? (
@@ -906,6 +899,12 @@ function kobo(raw: string): number {
 }
 
 /** Quantity text → positive number, or 0. */
+/** Pieces this line adds to stock: packs, rolls or cartons turned into pieces. */
+function piecesOf(l: { qty: string; buyAs: "UNIT" | "PACK" | "ROLL" | "CARTON"; sizes: { PACK: number; ROLL: number; CARTON: number } }): number {
+  const n = qty(l.qty);
+  return l.buyAs === "UNIT" ? n : Math.round(n * l.sizes[l.buyAs] * 1000) / 1000;
+}
+
 function fmtNum(n: number): string {
   return n.toLocaleString("en-NG", { maximumFractionDigits: 3 });
 }

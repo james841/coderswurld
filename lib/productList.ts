@@ -45,6 +45,11 @@ export interface ProductListItem {
   wholesaleMinQty: number;
   packQty: number;
   packPriceKobo: number;
+  rollQty: number;
+  rollPriceKobo: number;
+  cartonQty: number;
+  cartonPriceKobo: number;
+  priceChangedAt: Date | null;
   /** Present only when the caller holds PRODUCTS_COST_VIEW. */
   costPriceKobo?: number;
   minStock: number;
@@ -143,6 +148,11 @@ export async function listProducts(args: {
         wholesaleMinQty: true,
         packQty: true,
         packPriceKobo: true,
+        rollQty: true,
+        rollPriceKobo: true,
+        cartonQty: true,
+        cartonPriceKobo: true,
+        priceChangedAt: true,
         minStock: true,
         trackExpiry: true,
         expiryDate: true,

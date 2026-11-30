@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { recordPriceChanges } from "@/lib/priceChanges";
 import { z } from "zod";
 
 import { AppError, handle, readJson } from "@/lib/api";
@@ -50,6 +51,12 @@ const LineSchema = z.object({
     .int()
     .min(0, "Cost can't be negative.")
     .max(MAX_KOBO, "That cost is too large to record."),
+  /**
+   * What the whole line cost, as typed ("24 pieces for ₦6,000"). Kept exactly,
+   * so the purchase total matches the invoice even when the cost of one piece
+   * has to be rounded to the kobo.
+   */
+  lineTotalKobo: z.number().int().min(0).max(MAX_KOBO).optional(),
   batchNo: z
     .string()
     .trim()
@@ -142,7 +149,7 @@ export async function POST(request: Request) {
     const productIds = [...new Set(input.lines.map((l) => l.productId))];
     const products = await prisma.product.findMany({
       where: { organizationId: orgId, id: { in: productIds } },
-      select: { id: true, supplierId: true },
+      select: { id: true, supplierId: true, name: true, costPriceKobo: true },
     });
     const byId = new Map(products.map((p) => [p.id, p]));
 
@@ -153,7 +160,12 @@ export async function POST(request: Request) {
           status: 422,
         });
       }
-      const lineTotalKobo = Math.round(line.unitCostKobo * line.quantity);
+      // The typed total, if it agrees with quantity × cost (to within rounding).
+      const computed = Math.round(line.unitCostKobo * line.quantity);
+      const lineTotalKobo =
+        line.lineTotalKobo !== undefined && Math.abs(line.lineTotalKobo - computed) <= Math.ceil(line.quantity)
+          ? line.lineTotalKobo
+          : computed;
       if (lineTotalKobo > MAX_KOBO) {
         throw new AppError("One line is too large to record — split it across entries.", {
           status: 422,
@@ -161,6 +173,8 @@ export async function POST(request: Request) {
       }
       return {
         productId: product.id,
+        productName: product.name,
+        oldCostKobo: product.costPriceKobo,
         defaultSupplierId: product.supplierId,
         quantity: line.quantity,
         unitCostKobo: line.unitCostKobo,
@@ -278,6 +292,17 @@ export async function POST(request: Request) {
             ...(setSupplier === undefined ? {} : { supplierId: setSupplier }),
           },
         });
+        if (newCost !== undefined) {
+          await recordPriceChanges(tx, {
+            organizationId: orgId,
+            productId: l.productId,
+            productName: l.productName,
+            before: { costPriceKobo: l.oldCostKobo },
+            after: { costPriceKobo: newCost },
+            source: "PURCHASE",
+            userName: session.user.name,
+          });
+        }
       }
 
       // We now owe the supplier the unpaid remainder.

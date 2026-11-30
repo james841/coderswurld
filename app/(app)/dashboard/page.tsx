@@ -42,6 +42,7 @@ import {
 import { prisma } from "@/lib/db";
 import { formatNaira, formatNairaCompact } from "@/lib/money";
 import { hasPermission } from "@/lib/permissions";
+import { PriceChangesCard } from "@/components/PriceChangesCard";
 
 /**
  * The screen a shop owner opens first, usually on a phone, usually to answer one
@@ -403,6 +404,14 @@ export default async function DashboardPage() {
         canReceive={hasPermission(user, PERMISSIONS.PURCHASES_MANAGE)}
         canFileReceipt={hasPermission(user, PERMISSIONS.RECEIPTS_MANAGE)}
       />
+
+      {canSeeProducts ? (
+        <PriceChangesCard
+          organizationId={org.id}
+          timeZone={org.timezone}
+          showCost={hasPermission(user, PERMISSIONS.PRODUCTS_COST_VIEW)}
+        />
+      ) : null}
 
       {/*
         The subscription warning outranks everything else on the page. A shop

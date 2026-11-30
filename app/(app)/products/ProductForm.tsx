@@ -44,6 +44,10 @@ export interface ProductFormValues {
   wholesaleMinQty: number;
   packQty?: number;
   packPriceKobo?: number;
+  rollQty?: number;
+  rollPriceKobo?: number;
+  cartonQty?: number;
+  cartonPriceKobo?: number;
   minStock: number;
   trackExpiry: boolean;
   expiryDate: string | null;
@@ -69,6 +73,10 @@ interface FormState {
   wholesaleMinQty: string;
   packQty: string;
   packPrice: string;
+  rollQty: string;
+  rollPrice: string;
+  cartonQty: string;
+  cartonPrice: string;
   minStock: string;
   openingStock: string;
   trackExpiry: boolean;
@@ -92,6 +100,10 @@ const BLANK: FormState = {
   wholesaleMinQty: "",
   packQty: "",
   packPrice: "",
+  rollQty: "",
+  rollPrice: "",
+  cartonQty: "",
+  cartonPrice: "",
   minStock: "0",
   openingStock: "",
   trackExpiry: false,
@@ -118,6 +130,10 @@ function seedFrom(product: ProductFormValues): FormState {
     wholesaleMinQty: product.wholesalePriceKobo > 0 ? String(product.wholesaleMinQty) : "",
     packQty: product.packQty ? String(product.packQty) : "",
     packPrice: naira(product.packPriceKobo ?? 0),
+    rollQty: product.rollQty ? String(product.rollQty) : "",
+    rollPrice: naira(product.rollPriceKobo ?? 0),
+    cartonQty: product.cartonQty ? String(product.cartonQty) : "",
+    cartonPrice: naira(product.cartonPriceKobo ?? 0),
     minStock: String(product.minStock),
     openingStock: "",
     trackExpiry: product.trackExpiry,
@@ -139,6 +155,10 @@ const FIELD_BY_ID: Record<string, keyof FormState> = {
   "pf-wholesale-qty": "wholesaleMinQty",
   "pf-pack-qty": "packQty",
   "pf-pack-price": "packPrice",
+  "pf-roll-qty": "rollQty",
+  "pf-roll-price": "rollPrice",
+  "pf-carton-qty": "cartonQty",
+  "pf-carton-price": "cartonPrice",
   "pf-minstock": "minStock",
   "pf-opening": "openingStock",
 };
@@ -300,6 +320,10 @@ export function ProductForm({
       wholesaleMinQty: form.wholesaleMinQty.trim() || "12",
       packQty: form.packQty.trim() || "0",
       packPrice: form.packPrice,
+      rollQty: form.rollQty.trim() || "0",
+      rollPrice: form.rollPrice,
+      cartonQty: form.cartonQty.trim() || "0",
+      cartonPrice: form.cartonPrice,
       minStock: form.minStock,
       trackExpiry: form.trackExpiry,
       expiryDate: form.expiryDate,
@@ -685,7 +709,7 @@ export function ProductForm({
               />
               <BulkRow
                 tone="good"
-                title="Pack / carton"
+                title="Pack"
                 qtyId="pf-pack-qty"
                 priceId="pf-pack-price"
                 qty={form.packQty}
@@ -698,6 +722,38 @@ export function ProductForm({
                 priceError={errors.packPrice}
                 onQty={(v) => set("packQty", v)}
                 onPrice={(v) => set("packPrice", v)}
+              />
+              <BulkRow
+                tone="navy"
+                title="Roll"
+                qtyId="pf-roll-qty"
+                priceId="pf-roll-price"
+                qty={form.rollQty}
+                price={form.rollPrice}
+                unit={unitLabel(form.unit)}
+                unitPrice={form.sellingPrice}
+                qtyLabel="How many in one roll"
+                priceLabel="Price for one roll"
+                qtyError={errors.rollQty}
+                priceError={errors.rollPrice}
+                onQty={(v) => set("rollQty", v)}
+                onPrice={(v) => set("rollPrice", v)}
+              />
+              <BulkRow
+                tone="ink"
+                title="Carton"
+                qtyId="pf-carton-qty"
+                priceId="pf-carton-price"
+                qty={form.cartonQty}
+                price={form.cartonPrice}
+                unit={unitLabel(form.unit)}
+                unitPrice={form.sellingPrice}
+                qtyLabel="How many in one carton"
+                priceLabel="Price for one carton"
+                qtyError={errors.cartonQty}
+                priceError={errors.cartonPrice}
+                onQty={(v) => set("cartonQty", v)}
+                onPrice={(v) => set("cartonPrice", v)}
               />
             </div>
           </section>
@@ -1225,7 +1281,7 @@ function BulkRow({
   onQty,
   onPrice,
 }: {
-  tone: "brand" | "good";
+  tone: "brand" | "good" | "navy" | "ink";
   title: string;
   qtyId: string;
   priceId: string;
@@ -1247,7 +1303,11 @@ function BulkRow({
   const fmt = (v: number) => `₦${v.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
   return (
     <div className="mt-3 border-t border-hairline pt-3">
-      <p className={`mb-2 text-xs font-bold uppercase tracking-wide ${tone === "brand" ? "text-brand-800" : "text-good-700"}`}>
+      <p
+        className={`mb-2 text-xs font-bold uppercase tracking-wide ${
+          tone === "brand" ? "text-brand-800" : tone === "good" ? "text-good-700" : tone === "navy" ? "text-navy-700" : "text-ink-800"
+        }`}
+      >
         {title}
       </p>
       <div className="grid gap-3 sm:grid-cols-2">

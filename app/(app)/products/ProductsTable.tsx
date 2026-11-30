@@ -7,6 +7,7 @@ import { LayoutGrid, List, Pencil, Trash2 } from "lucide-react";
 
 import { Stagger, StaggerItem } from "@/components/motion";
 import { Sheet } from "@/components/ui/Sheet";
+import { isNewPrice } from "@/lib/priceChanges";
 import { rememberListUrl, takeEditedProduct } from "@/lib/productListReturn";
 import { formatNaira, marginPercent } from "@/lib/money";
 import { useBarcodeScanner } from "./useBarcodeScanner";
@@ -43,6 +44,11 @@ export interface ProductRow {
   wholesaleMinQty?: number;
   packQty?: number;
   packPriceKobo?: number;
+  rollQty?: number;
+  rollPriceKobo?: number;
+  cartonQty?: number;
+  cartonPriceKobo?: number;
+  priceChangedAt?: string | Date | null;
   costPriceKobo?: number;
   minStock: number;
   trackExpiry: boolean;
@@ -168,6 +174,8 @@ export function ProductsTable({
   const router = useRouter();
 
   const [rows, setRows] = useState<ProductRow[]>(initial.items);
+  /** For the "New price" badge: fixed when the list opens. */
+  const [now] = useState(() => Date.now());
   const [page, setPage] = useState(initial.page);
   const [pages, setPages] = useState(initial.pages);
   const [total, setTotal] = useState(initial.total);
@@ -852,11 +860,24 @@ export function ProductsTable({
                           {formatNaira(row.wholesalePriceKobo)} / wholesale of {row.wholesaleMinQty ?? 1}
                         </div>
                       )}
-                      {(row.packQty ?? 0) >= 2 && (row.packPriceKobo ?? 0) > 0 && (
-                        <div className="tabular text-xs text-ink-400">
-                          {formatNaira(row.packPriceKobo ?? 0)} / pack of {row.packQty}
-                        </div>
+                      {(
+                        [
+                          ["pack", row.packQty, row.packPriceKobo],
+                          ["roll", row.rollQty, row.rollPriceKobo],
+                          ["carton", row.cartonQty, row.cartonPriceKobo],
+                        ] as const
+                      ).map(([name, qty, price]) =>
+                        (qty ?? 0) >= 2 && (price ?? 0) > 0 ? (
+                          <div key={name} className="tabular text-xs text-ink-400">
+                            {formatNaira(price ?? 0)} / {name} of {qty}
+                          </div>
+                        ) : null,
                       )}
+                      {isNewPrice(row.priceChangedAt ? new Date(row.priceChangedAt) : null, now) ? (
+                        <span className="mt-0.5 inline-block rounded bg-sell-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-sell-700">
+                          New price
+                        </span>
+                      ) : null}
                     </td>
 
                     {can.cost && (

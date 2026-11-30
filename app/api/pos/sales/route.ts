@@ -10,6 +10,7 @@ import { applyMovement } from "@/lib/stock";
 import {
   computeTotals,
   sellOption,
+  sellUnitName,
   type SellUnit,
   saleSubmitSchema,
   settle,
@@ -100,6 +101,10 @@ export async function POST(request: Request) {
         wholesaleMinQty: true,
         packQty: true,
         packPriceKobo: true,
+        rollQty: true,
+        rollPriceKobo: true,
+        cartonQty: true,
+        cartonPriceKobo: true,
         costPriceKobo: true,
         isActive: true,
         department: true,
@@ -145,7 +150,7 @@ export async function POST(request: Request) {
         const option = sellOption(product, line.sellUnit);
         if (!option) {
           throw new AppError(
-            `${product.name} isn't sold by the ${line.sellUnit === "PACK" ? "pack" : "wholesale lot"} any more. Refresh the till.`,
+            `${product.name} isn't sold by the ${sellUnitName(line.sellUnit)} any more. Refresh the till.`,
             { status: 422 },
           );
         }

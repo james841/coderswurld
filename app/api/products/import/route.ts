@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { recordPriceChanges } from "@/lib/priceChanges";
 import { z } from "zod";
 
 import { AppError, handle, readJson } from "@/lib/api";
@@ -121,6 +122,10 @@ export async function POST(request: Request) {
           wholesaleMinQty: raw.wholesaleMinQty === "" || raw.wholesaleMinQty == null ? undefined : raw.wholesaleMinQty,
           packQty: raw.packQty === "" || raw.packQty == null ? undefined : raw.packQty,
           packPrice: raw.packPrice === "" || raw.packPrice == null ? undefined : raw.packPrice,
+          rollQty: raw.rollQty === "" || raw.rollQty == null ? undefined : raw.rollQty,
+          rollPrice: raw.rollPrice === "" || raw.rollPrice == null ? undefined : raw.rollPrice,
+          cartonQty: raw.cartonQty === "" || raw.cartonQty == null ? undefined : raw.cartonQty,
+          cartonPrice: raw.cartonPrice === "" || raw.cartonPrice == null ? undefined : raw.cartonPrice,
           minStock: raw.minStock,
           openingStock: raw.openingStock,
           trackExpiry,
@@ -151,7 +156,15 @@ export async function POST(request: Request) {
                 ? { sku: input.sku }
                 : { id: "__never__" }),
           },
-          select: { id: true },
+          select: {
+            id: true,
+            sellingPriceKobo: true,
+            wholesalePriceKobo: true,
+            packPriceKobo: true,
+            rollPriceKobo: true,
+            cartonPriceKobo: true,
+            costPriceKobo: true,
+          },
         });
 
         if (match) {
@@ -170,6 +183,10 @@ export async function POST(request: Request) {
               // Only touch the pack when the sheet has pack columns filled in.
               ...(raw.packQty !== undefined && raw.packQty !== "" ? { packQty: input.packQty } : {}),
               ...(raw.packPrice !== undefined && raw.packPrice !== "" ? { packPriceKobo: input.packPrice } : {}),
+              ...(raw.rollQty !== undefined && raw.rollQty !== "" ? { rollQty: input.rollQty } : {}),
+              ...(raw.rollPrice !== undefined && raw.rollPrice !== "" ? { rollPriceKobo: input.rollPrice } : {}),
+              ...(raw.cartonQty !== undefined && raw.cartonQty !== "" ? { cartonQty: input.cartonQty } : {}),
+              ...(raw.cartonPrice !== undefined && raw.cartonPrice !== "" ? { cartonPriceKobo: input.cartonPrice } : {}),
               minStock: input.minStock,
               trackExpiry: input.trackExpiry,
               expiryDate: input.trackExpiry ? input.expiryDate : null,
@@ -177,6 +194,23 @@ export async function POST(request: Request) {
               ...(supplierId ? { supplierId } : {}),
             },
           });
+          // Prices the sheet changed show as "prices changed" for 7 days.
+          await recordPriceChanges(prisma, {
+            organizationId: orgId,
+            productId: match.id,
+            productName: input.name,
+            before: match,
+            after: {
+              sellingPriceKobo: input.sellingPrice,
+              wholesalePriceKobo: input.wholesalePrice,
+              costPriceKobo: input.costPrice,
+              ...(raw.packPrice !== undefined && raw.packPrice !== "" ? { packPriceKobo: input.packPrice } : {}),
+              ...(raw.rollPrice !== undefined && raw.rollPrice !== "" ? { rollPriceKobo: input.rollPrice } : {}),
+              ...(raw.cartonPrice !== undefined && raw.cartonPrice !== "" ? { cartonPriceKobo: input.cartonPrice } : {}),
+            },
+            source: "IMPORT",
+            userName: session.user.name,
+          }).catch(() => 0);
           touchedIds.push(match.id);
           updated++;
         } else {
@@ -199,6 +233,10 @@ export async function POST(request: Request) {
                 wholesaleMinQty: input.wholesaleMinQty,
                 packQty: input.packQty,
                 packPriceKobo: input.packPrice,
+                rollQty: input.rollQty,
+                rollPriceKobo: input.rollPrice,
+                cartonQty: input.cartonQty,
+                cartonPriceKobo: input.cartonPrice,
                 minStock: input.minStock,
                 trackExpiry: input.trackExpiry,
                 expiryDate: input.trackExpiry ? input.expiryDate : null,

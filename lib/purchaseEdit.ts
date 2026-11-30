@@ -1,5 +1,6 @@
 import "server-only";
 
+import { recordPriceChanges } from "./priceChanges";
 import type { Prisma } from "@prisma/client";
 
 import { AppError } from "./api";
@@ -291,7 +292,19 @@ export async function correctPurchase(
       },
     });
     if (newer === 0) {
+      const before = await tx.product.findUnique({ where: { id: l.productId }, select: { name: true, costPriceKobo: true } });
       await tx.product.update({ where: { id: l.productId }, data: { costPriceKobo: l.unitCostKobo } });
+      if (before) {
+        await recordPriceChanges(tx, {
+          organizationId: actor.organizationId,
+          productId: l.productId,
+          productName: before.name,
+          before: { costPriceKobo: before.costPriceKobo },
+          after: { costPriceKobo: l.unitCostKobo },
+          source: "PURCHASE",
+          userName: actor.userName,
+        });
+      }
     }
   }
 

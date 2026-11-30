@@ -1,6 +1,7 @@
 "use client";
 
 import { fetchWithTimeout, netRecentlyFailed } from "@/lib/net";
+import { isNewPrice } from "@/lib/priceChanges";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChangeConfirm, confirmAction } from "@/components/ChangeConfirm";
 import { type ReceiptDesign, type ReceiptWidth } from "@/lib/receiptDesign";
@@ -32,6 +33,8 @@ import {
   sellOption,
   sellOptions,
   sellUnitLabel,
+  sellUnitName,
+  sellUnitTitle,
   type SellUnit,
   type PriceType,
   type SaleResult,
@@ -140,9 +143,36 @@ function lineKey(productId: string, unit: SellUnit): string {
 
 /** The till's old two price modes, as sell units. */
 function toSellUnit(mode: SellUnit | PriceMode | undefined): SellUnit {
-  if (mode === "WHOLESALE" || mode === "PACK") return mode;
+  if (mode === "WHOLESALE" || mode === "PACK" || mode === "ROLL" || mode === "CARTON") return mode;
   return "UNIT";
 }
+
+/** Colours per way of selling, so a glance tells a carton line from a unit line. */
+const UNIT_TONE: Record<SellUnit, { chip: string; on: string; bar: string }> = {
+  UNIT: { chip: "", on: "bg-navy-700 text-white", bar: "border-l-navy-600" },
+  WHOLESALE: {
+    chip: "border-brand-200 bg-brand-50 text-brand-800 hover:border-brand-500 hover:bg-brand-100",
+    on: "bg-brand-700 text-white",
+    bar: "border-l-brand-500",
+  },
+  PACK: {
+    chip: "border-good-200 bg-good-50 text-good-700 hover:border-good-500 hover:bg-good-100",
+    on: "bg-good-700 text-white",
+    bar: "border-l-good-700",
+  },
+  ROLL: {
+    chip: "border-navy-200 bg-navy-50 text-navy-700 hover:border-navy-500 hover:bg-navy-100",
+    on: "bg-navy-500 text-white",
+    bar: "border-l-navy-300",
+  },
+  CARTON: {
+    chip: "border-ink-300 bg-ink-50 text-ink-800 hover:border-ink-500 hover:bg-ink-100",
+    on: "bg-ink-800 text-white",
+    bar: "border-l-ink-700",
+  },
+};
+/** One letter for the small tile buttons: W×6, P×12, R×10, C×24. */
+const UNIT_LETTER: Record<SellUnit, string> = { UNIT: "", WHOLESALE: "W", PACK: "P", ROLL: "R", CARTON: "C" };
 
 /**
  * One customer being served. A cashier can have several open at once: while
@@ -1740,8 +1770,8 @@ export default function Till({
           <div className="mt-2 flex items-center justify-between gap-2">
             <p className="text-[11px] leading-snug text-ink-500">
               Sell by the <strong className="text-ink-700">Unit</strong>,{" "}
-              <strong className="text-brand-800">Wholesale</strong> or{" "}
-              <strong className="text-good-700">Pack</strong>. Tap to switch.
+              <strong className="text-brand-800">Wholesale</strong>, <strong className="text-good-700">Pack</strong>, Roll
+              or Carton. Tap to switch.
             </p>
             {waiting > 0 && (
               <span className="rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-800">
@@ -2043,9 +2073,12 @@ function ProductTile({
         TILE_TINTS.length
     ];
   const unit = product.unit || "pcs";
-  const lot = sellOption(product, "WHOLESALE");
-  const pack = sellOption(product, "PACK");
+  // Wholesale, pack, roll, carton: whichever this product is sold by.
+  const bulk = sellOptions(product).filter((o) => o.sellUnit !== "UNIT");
   const days = daysToExpiry(product.expiryDate);
+  // A price changed in the last 7 days: the shelf label may still show the old one.
+  const [now] = useState(() => Date.now());
+  const newPrice = isNewPrice(product.priceChangedAt, now);
 
   return (
     <div
@@ -2078,6 +2111,11 @@ function ProductTile({
           </div>
           <div className="min-w-0 flex-1">
             <p className="line-clamp-2 text-[13px] font-semibold leading-snug text-ink-900">{product.name}</p>
+            {newPrice ? (
+              <span className="mt-0.5 inline-block rounded bg-sell-600 px-1.5 py-px text-[9.5px] font-black uppercase tracking-wide text-white">
+                New price
+              </span>
+            ) : null}
             <p
               className={`mt-0.5 text-[11px] font-bold tabular-nums ${
                 out ? "text-ink-500" : low ? "text-sell-600" : "text-good-700"
@@ -2104,36 +2142,26 @@ function ProductTile({
         </span>
       )}
 
-      {/* Wholesale and pack: small second targets in the corner, only for the
-          ways this product is sold. Each tap adds one lot or pack. */}
-      {lot || pack ? (
-        <div className="absolute bottom-2 right-2 flex flex-col items-end gap-1">
-          {lot ? (
+      {/* Wholesale, pack, roll, carton: small second targets in the corner,
+          only for the ways this product is sold. Each tap adds one. */}
+      {bulk.length > 0 ? (
+        <div className="absolute bottom-2 right-2 flex max-w-[60%] flex-col items-end gap-1">
+          {bulk.map((o) => (
             <button
+              key={o.sellUnit}
               type="button"
-              onClick={() => onPick(product, "WHOLESALE")}
+              onClick={() => onPick(product, o.sellUnit)}
               disabled={out}
-              className="rounded-lg border border-brand-200 bg-brand-50 px-2 py-0.5 text-[11px] font-bold tabular-nums text-brand-800 transition hover:border-brand-500 hover:bg-brand-100 active:scale-95 disabled:cursor-not-allowed"
-              aria-label={`Add ${product.name} wholesale, ${lot.size} ${unit} for ${formatNaira(lot.priceKobo)}`}
-              title={`One wholesale = ${lot.size} ${unit}`}
+              className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold tabular-nums transition active:scale-95 disabled:cursor-not-allowed ${UNIT_TONE[o.sellUnit].chip}`}
+              aria-label={`Add ${product.name} by the ${sellUnitName(o.sellUnit)}, ${o.size} ${unit} for ${formatNaira(o.priceKobo)}`}
+              title={`One ${sellUnitName(o.sellUnit)} = ${o.size} ${unit}`}
             >
-              W×{lot.size} {formatNaira(lot.priceKobo)}
+              {UNIT_LETTER[o.sellUnit]}×{o.size} {formatNaira(o.priceKobo)}
             </button>
-          ) : null}
-          {pack ? (
-            <button
-              type="button"
-              onClick={() => onPick(product, "PACK")}
-              disabled={out}
-              className="rounded-lg border border-good-200 bg-good-50 px-2 py-0.5 text-[11px] font-bold tabular-nums text-good-700 transition hover:border-good-500 hover:bg-good-100 active:scale-95 disabled:cursor-not-allowed"
-              aria-label={`Add ${product.name} by the pack, ${pack.size} ${unit} for ${formatNaira(pack.priceKobo)}`}
-              title={`One pack = ${pack.size} ${unit}`}
-            >
-              P×{pack.size} {formatNaira(pack.priceKobo)}
-            </button>
-          ) : null}
+          ))}
         </div>
       ) : null}
+
     </div>
   );
 }
@@ -2175,7 +2203,7 @@ function CartRow({
   return (
     <li
       className={`border-l-4 px-3.5 py-2 transition-colors duration-700 ${
-        chosen === "WHOLESALE" ? "border-l-brand-500" : chosen === "PACK" ? "border-l-good-700" : "border-l-navy-600"
+        UNIT_TONE[chosen].bar
       } ${highlight ? "bg-navy-50" : over ? "bg-bad-50" : ""}`}
     >
       <div className="flex items-start gap-3">
@@ -2195,17 +2223,11 @@ function CartRow({
                   onClick={() => onMode(o.sellUnit)}
                   aria-pressed={chosen === o.sellUnit}
                   className={`rounded px-2 py-0.5 tabular-nums transition ${
-                    chosen === o.sellUnit
-                      ? o.sellUnit === "UNIT"
-                        ? "bg-navy-700 text-white"
-                        : o.sellUnit === "WHOLESALE"
-                          ? "bg-brand-700 text-white"
-                          : "bg-good-700 text-white"
-                      : "text-ink-500 hover:text-ink-900"
+                    chosen === o.sellUnit ? UNIT_TONE[o.sellUnit].on : "text-ink-500 hover:text-ink-900"
                   }`}
                 >
-                  {o.sellUnit === "UNIT" ? "Unit" : o.sellUnit === "WHOLESALE" ? `Wholesale ×${o.size}` : `Pack ×${o.size}`}{" "}
-                  {formatNaira(o.priceKobo)}
+                  {sellUnitTitle(o.sellUnit)}
+                  {o.size > 1 ? ` ×${o.size}` : ""} {formatNaira(o.priceKobo)}
                 </button>
               ))}
             </div>
@@ -2214,7 +2236,7 @@ function CartRow({
             <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-500">
               {size > 1 && (
                 <span className="tabular-nums">
-                  {fmtQty(line.quantity)} {sellUnit === "PACK" ? (line.quantity === 1 ? "pack" : "packs") : "wholesale"} × {size} ={" "}
+                  {fmtQty(line.quantity)} {sellUnitName(sellUnit, line.quantity)} × {size} ={" "}
                   <span className="font-bold text-ink-800">
                     {fmtQty(units)} {unit}
                   </span>
@@ -2281,7 +2303,7 @@ function CartRow({
           </button>
         </div>
         <span className="text-xs text-ink-500">
-          {sellUnit === "UNIT" ? unit : sellUnit === "PACK" ? "pack" : "wholesale"}
+          {sellUnit === "UNIT" ? unit : sellUnitName(sellUnit, line.quantity)}
         </span>
         <span className="ml-auto text-base font-bold tabular-nums text-ink-950">
           {formatNaira(lineTotalKobo)}

@@ -183,6 +183,7 @@ model Organization {
 
   @@index([status])
   stockBatches StockBatch[]
+  priceChanges   PriceChange[]
 }
 
 /// Per-organization preferences. One row per org, created at activation.
@@ -481,6 +482,14 @@ model Product {
   packQty            Int @default(0)
   /// Price of ONE whole pack. 0 = not sold by the pack.
   packPriceKobo      Int @default(0)
+  /// Units in one roll (a roll of 10 sachets). 0 = no roll.
+  rollQty            Int @default(0)
+  rollPriceKobo      Int @default(0)
+  /// Units in one carton (a carton of 24). 0 = no carton.
+  cartonQty          Int @default(0)
+  cartonPriceKobo    Int @default(0)
+  /// When a selling price last changed. Shown as "new price" for 7 days.
+  priceChangedAt     DateTime?
 
   // ── stock control ────────────────────────────────────────────────────────
   minStock Float @default(0) // reorder level -> drives LOW_STOCK alerts
@@ -685,6 +694,27 @@ model Sale {
 
 /// Line items snapshot name/sku/price so a receipt reprinted next year still
 /// shows what was actually sold at the price it was actually sold for.
+/// One price going up or down: shown to the shop for 7 days ("prices changed
+/// this week") and kept as history after that.
+model PriceChange {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  productId      String
+  productName    String
+  /// UNIT, WHOLESALE, PACK, ROLL, CARTON (selling prices) or COST.
+  kind           String
+  oldKobo        Int
+  newKobo        Int
+  /// EDIT (product page), IMPORT (Excel) or PURCHASE (goods received).
+  source         String   @default("EDIT")
+  userName       String?
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([productId])
+}
+
 model SaleItem {
   id             String       @id @default(cuid())
   organizationId String

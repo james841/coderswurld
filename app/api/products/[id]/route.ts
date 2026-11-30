@@ -7,6 +7,7 @@ import { requirePermission } from "@/lib/permissions";
 import { PERMISSIONS } from "@/lib/constants";
 import { formatNaira } from "@/lib/money";
 import { bumpCatalogVersion } from "@/lib/catalog";
+import { recordPriceChanges } from "@/lib/priceChanges";
 import { Prisma } from "@prisma/client";
 
 import {
@@ -58,6 +59,10 @@ export async function GET(
         wholesaleMinQty: true,
         packQty: true,
         packPriceKobo: true,
+        rollQty: true,
+        rollPriceKobo: true,
+        cartonQty: true,
+        cartonPriceKobo: true,
         minStock: true,
         trackExpiry: true,
         expiryDate: true,
@@ -154,6 +159,10 @@ export async function PATCH(
         wholesaleMinQty: true,
         packQty: true,
         packPriceKobo: true,
+        rollQty: true,
+        rollPriceKobo: true,
+        cartonQty: true,
+        cartonPriceKobo: true,
         trackExpiry: true,
         expiryDate: true,
         isActive: true,
@@ -175,6 +184,10 @@ export async function PATCH(
       wholesaleMinQty: parsed.wholesaleMinQty ?? existing.wholesaleMinQty,
       packQty: parsed.packQty ?? existing.packQty,
       packPrice: parsed.packPrice ?? existing.packPriceKobo,
+      rollQty: parsed.rollQty ?? existing.rollQty,
+      rollPrice: parsed.rollPrice ?? existing.rollPriceKobo,
+      cartonQty: parsed.cartonQty ?? existing.cartonQty,
+      cartonPrice: parsed.cartonPrice ?? existing.cartonPriceKobo,
       trackExpiry: parsed.trackExpiry ?? existing.trackExpiry,
       expiryDate:
         parsed.expiryDate !== undefined ? parsed.expiryDate : existing.expiryDate,
@@ -204,6 +217,10 @@ export async function PATCH(
     if (parsed.wholesaleMinQty !== undefined) data.wholesaleMinQty = parsed.wholesaleMinQty;
     if (parsed.packQty !== undefined) data.packQty = parsed.packQty;
     if (parsed.packPrice !== undefined) data.packPriceKobo = parsed.packPrice;
+    if (parsed.rollQty !== undefined) data.rollQty = parsed.rollQty;
+    if (parsed.rollPrice !== undefined) data.rollPriceKobo = parsed.rollPrice;
+    if (parsed.cartonQty !== undefined) data.cartonQty = parsed.cartonQty;
+    if (parsed.cartonPrice !== undefined) data.cartonPriceKobo = parsed.cartonPrice;
     if (parsed.minStock !== undefined) data.minStock = parsed.minStock;
     if (parsed.imageUrl !== undefined) data.imageUrl = parsed.imageUrl;
     if (parsed.imageThumb !== undefined) data.imageThumb = parsed.imageThumb;
@@ -288,6 +305,23 @@ export async function PATCH(
       if (result.count === 0) {
         throw new AppError("That product doesn't exist.", { status: 404 });
       }
+      // Shown as "prices changed" for 7 days, and kept as history.
+      await recordPriceChanges(tx, {
+        organizationId: session.org.id,
+        productId: id,
+        productName: typeof data.name === "string" ? data.name : existing.name,
+        before: existing,
+        after: {
+          sellingPriceKobo: data.sellingPriceKobo as number | undefined,
+          wholesalePriceKobo: data.wholesalePriceKobo as number | undefined,
+          packPriceKobo: data.packPriceKobo as number | undefined,
+          rollPriceKobo: data.rollPriceKobo as number | undefined,
+          cartonPriceKobo: data.cartonPriceKobo as number | undefined,
+          costPriceKobo: data.costPriceKobo as number | undefined,
+        },
+        source: "EDIT",
+        userName: session.user.name,
+      });
       return nextVersion;
     });
 
