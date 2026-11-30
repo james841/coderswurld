@@ -110,8 +110,14 @@ export const ProductInputSchema = z.object({
 
   costPrice: moneyField("cost price").default(0),
   sellingPrice: moneyField("selling price").default(0),
+  /** Price of ONE wholesale lot (wholesaleMinQty units together). */
   wholesalePrice: moneyField("wholesale price").default(0),
+  /** Units in one wholesale lot ("wholesale starts from 6"). */
   wholesaleMinQty: z.coerce.number().int().min(1).max(100_000).default(12),
+  /** Units in one pack (12 bottles). 0 = no pack. */
+  packQty: z.coerce.number().int().min(0).max(100_000).default(0),
+  /** Price of ONE pack. */
+  packPrice: moneyField("pack price").default(0),
 
   minStock: quantityField.default(0),
   /** Quantity at the branch on create. Ignored on edit — stock moves via the ledger. */
@@ -166,6 +172,9 @@ export function productBusinessRules(input: {
   costPrice?: number;
   sellingPrice?: number;
   wholesalePrice?: number;
+  wholesaleMinQty?: number;
+  packQty?: number;
+  packPrice?: number;
   trackExpiry?: boolean;
   expiryDate?: Date | null;
   name?: string;
@@ -183,9 +192,22 @@ export function productBusinessRules(input: {
    * software argue with someone about their own business.
    */
 
-  if (wholesale > 0 && selling > 0 && wholesale > selling) {
-    problems.wholesalePrice =
-      "Wholesale is above the retail price — bulk buyers would pay more than walk-ins.";
+  // Wholesale and pack prices are for the whole lot or pack, so compare them
+  // with buying the same number one by one.
+  const lotQty = Math.max(1, input.wholesaleMinQty ?? 1);
+  if (wholesale > 0 && selling > 0 && wholesale > selling * lotQty) {
+    problems.wholesalePrice = `One wholesale (${lotQty}) costs more than buying ${lotQty} one by one. Enter the price for all ${lotQty} together.`;
+  }
+  const packQty = input.packQty ?? 0;
+  const packPrice = input.packPrice ?? 0;
+  if (packQty === 1) {
+    problems.packQty = "A pack needs at least 2 in it. Use 0 if you don't sell this by the pack.";
+  } else if (packQty >= 2 && packPrice === 0) {
+    problems.packPrice = "Enter the price of one whole pack.";
+  } else if (packPrice > 0 && packQty < 2) {
+    problems.packQty = "How many are in one pack?";
+  } else if (packPrice > 0 && selling > 0 && packPrice > selling * packQty) {
+    problems.packPrice = `One pack costs more than buying ${packQty} one by one. Enter the price for the whole pack.`;
   }
 
   if (cost > 0 && selling === 0) {

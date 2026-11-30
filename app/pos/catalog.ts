@@ -1,5 +1,6 @@
 import Dexie, { type Table } from "dexie";
 
+import { fetchWithTimeout } from "@/lib/net";
 import type { CatalogProduct, CatalogStock, SyncResponse } from "@/lib/pos";
 
 /**
@@ -175,15 +176,22 @@ export function devicePlatform(): string {
 // Sync
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Bump when what a saved product means changes, to force one full download. */
+const CATALOG_SHAPE = "2-packs-and-lots";
+
 async function readCursors(
   db: PosDexie,
 ): Promise<{ catalogVersion: number; stockSince: string | null }> {
-  const [version, stockSince] = await Promise.all([
+  const [version, stockSince, shape] = await Promise.all([
     db.meta.get("catalogVersion"),
     db.meta.get("stockSince"),
+    db.meta.get("shape"),
   ]);
+  // A copy saved in an older shape (before packs and wholesale lots) is
+  // downloaded again in full, so no till keeps selling at the old prices.
+  const current = shape?.value === CATALOG_SHAPE;
   return {
-    catalogVersion: version ? Number(version.value) || 0 : 0,
+    catalogVersion: version && current ? Number(version.value) || 0 : 0,
     stockSince: stockSince?.value ?? null,
   };
 }
@@ -241,7 +249,9 @@ export async function runSync(
     if (productsDone) params.set("productsDone", "1");
     if (stockDone) params.set("stockDone", "1");
 
-    const res = await fetch(`/api/pos/sync?${params.toString()}`, { cache: "no-store" });
+    // 20 seconds per page: plenty on a working line, and a stuck one is
+    // cancelled instead of holding a connection for minutes.
+    const res = await fetchWithTimeout(`/api/pos/sync?${params.toString()}`, { cache: "no-store" }, 20000);
     if (!res.ok) {
       throw new Error(`Sync failed (${res.status})`);
     }
@@ -283,6 +293,7 @@ export async function runSync(
     { key: "catalogVersion", value: String(first!.catalogVersion) },
     { key: "stockSince", value: first!.serverTime },
     { key: "syncedAt", value: new Date().toISOString() },
+    { key: "shape", value: CATALOG_SHAPE },
   ]);
 
   return {

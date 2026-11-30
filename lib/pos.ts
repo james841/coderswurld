@@ -42,8 +42,14 @@ export interface CatalogProduct {
   categoryId: string | null;
   categoryName: string | null;
   sellingPriceKobo: number;
+  /** Price of one wholesale lot (wholesaleMinQty units). 0 = not sold wholesale. */
   wholesalePriceKobo: number;
+  /** Units in one wholesale lot. */
   wholesaleMinQty: number;
+  /** Units in one pack. 0 (or missing on older copies) = no pack. */
+  packQty?: number;
+  /** Price of one pack. */
+  packPriceKobo?: number;
   imageThumb: string | null;
   trackExpiry: boolean;
   expiryDate: string | null;
@@ -124,6 +130,62 @@ export function resolveUnitPrice(
     return { unitPriceKobo: product.wholesalePriceKobo, priceType: "WHOLESALE" };
   }
   return { unitPriceKobo: product.sellingPriceKobo, priceType: "RETAIL" };
+}
+
+/**
+ * How an item is sold. UNIT is one of the product's own unit; WHOLESALE is a
+ * lot of `wholesaleMinQty` units at the lot price; PACK is a pack of `packQty`
+ * units at the pack price. Buying 10 wholesale of a product whose wholesale
+ * starts from 6 is one line, "10 wholesale", taking 60 units from stock.
+ */
+export type SellUnit = "UNIT" | "WHOLESALE" | "PACK";
+
+export interface SellOption {
+  sellUnit: SellUnit;
+  /** Units in one of these. */
+  size: number;
+  /** Price of one of these. */
+  priceKobo: number;
+}
+
+type Sellable = {
+  sellingPriceKobo: number;
+  wholesalePriceKobo: number;
+  wholesaleMinQty: number;
+  packQty?: number | null;
+  packPriceKobo?: number | null;
+};
+
+/** The size and price of one UNIT, WHOLESALE lot or PACK. Null when the product isn't sold that way. */
+export function sellOption(product: Sellable, sellUnit: SellUnit): SellOption | null {
+  if (sellUnit === "WHOLESALE") {
+    if (!(product.wholesalePriceKobo > 0)) return null;
+    // A till copy saved before wholesale became "a lot of N" has no packQty
+    // field and an old per-unit wholesale price: don't sell wholesale from it
+    // until the till has downloaded the catalogue again (it does so at once).
+    if (product.packQty === undefined) return null;
+    return { sellUnit, size: Math.max(1, Math.round(product.wholesaleMinQty || 1)), priceKobo: product.wholesalePriceKobo };
+  }
+  if (sellUnit === "PACK") {
+    const size = Math.round(product.packQty ?? 0);
+    if (!(size >= 2) || !((product.packPriceKobo ?? 0) > 0)) return null;
+    return { sellUnit, size, priceKobo: product.packPriceKobo! };
+  }
+  return { sellUnit: "UNIT", size: 1, priceKobo: product.sellingPriceKobo };
+}
+
+/** Every way this product can be sold, unit first. */
+export function sellOptions(product: Sellable): SellOption[] {
+  return (["UNIT", "WHOLESALE", "PACK"] as const)
+    .map((u) => sellOption(product, u))
+    .filter((o): o is SellOption => o !== null);
+}
+
+/** "wholesale (6 pcs)" / "pack (12 pcs)" / "pcs". */
+export function sellUnitLabel(sellUnit: SellUnit | string, size: number, unit: string): string {
+  if (sellUnit === "WHOLESALE") return `wholesale (${size} ${unit})`;
+  if (sellUnit === "PACK") return `pack${size > 0 ? ` (${size} ${unit})` : ""}`;
+  return unit;
 }
 
 export interface TotalsLine {
@@ -275,6 +337,12 @@ export const saleLineSchema = z.object({
    * which fall back to the sale-level `priceMode`.
    */
   priceMode: z.enum(["RETAIL", "WHOLESALE"]).optional(),
+  /**
+   * How this line is sold. When present, `quantity` counts these (10 = ten
+   * wholesale lots) and the override price is per lot or pack. Missing on sales
+   * from older tills, where quantity is single units.
+   */
+  sellUnit: z.enum(["UNIT", "WHOLESALE", "PACK"]).optional(),
 });
 
 export const salePaymentSchema = z.object({

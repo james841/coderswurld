@@ -473,9 +473,14 @@ model Product {
   // ── pricing: three tiers, all kobo ───────────────────────────────────────
   costPriceKobo      Int @default(0)
   sellingPriceKobo   Int @default(0)
+  /// Price of ONE wholesale lot (wholesaleMinQty units together). 0 = not sold wholesale.
   wholesalePriceKobo Int @default(0)
-  /// Cart quantity at or above which wholesale price auto-applies.
+  /// How many units make one wholesale lot ("wholesale starts from 6").
   wholesaleMinQty    Int @default(12)
+  /// How many units in one pack/carton (12 bottles in a pack of Coke). 0 = no pack.
+  packQty            Int @default(0)
+  /// Price of ONE whole pack. 0 = not sold by the pack.
+  packPriceKobo      Int @default(0)
 
   // ── stock control ────────────────────────────────────────────────────────
   minStock Float @default(0) // reorder level -> drives LOW_STOCK alerts
@@ -701,7 +706,16 @@ model SaleItem {
   discountKobo   Int   @default(0)
   lineTotalKobo  Int
   lineProfitKobo Int   @default(0)
-  priceType      String @default("RETAIL") // RETAIL | WHOLESALE
+  priceType      String @default("RETAIL") // RETAIL | WHOLESALE | PACK
+  /// What the customer bought it as: UNIT, WHOLESALE (a lot) or PACK.
+  /// `quantity` above is always single units (for stock); these say how it was sold.
+  sellUnit       String @default("UNIT")
+  /// How many wholesale lots or packs. 0 on lines sold by the unit.
+  sellQty        Float  @default(0)
+  /// Units in one lot or pack at the time of sale.
+  sellSize       Int    @default(1)
+  /// Price of one lot or pack at the time of sale.
+  sellPriceKobo  Int    @default(0)
 
   @@index([saleId])
   @@index([organizationId, productId])

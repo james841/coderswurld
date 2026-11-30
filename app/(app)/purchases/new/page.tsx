@@ -74,6 +74,8 @@ export default async function NewPurchasePage({
         barcode: true,
         unit: true,
         costPriceKobo: true,
+        packQty: true,
+        trackExpiry: true,
       },
     }),
     prisma.product.count({ where: { organizationId: org.id, isActive: true } }),

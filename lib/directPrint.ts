@@ -16,6 +16,12 @@ export interface DirectPrintSettings {
   host: string | null;
   /** Pop the cash drawer open with each receipt (drawer plugged into the printer). */
   openDrawer: boolean;
+  /**
+   * "design": the receipt as it looks on screen, sent as a picture (your
+   * chosen style, lettering and logo). "text": the printer's own letters,
+   * fastest, plain.
+   */
+  mode: "design" | "text";
 }
 
 export interface HelperPrinter {
@@ -29,7 +35,7 @@ export interface HelperPrinter {
 }
 
 const KEY = "cw:print:direct";
-const DEFAULTS: DirectPrintSettings = { enabled: false, printer: null, host: null, openDrawer: false };
+const DEFAULTS: DirectPrintSettings = { enabled: false, printer: null, host: null, openDrawer: false, mode: "design" };
 
 export function getDirectPrint(): DirectPrintSettings {
   try {

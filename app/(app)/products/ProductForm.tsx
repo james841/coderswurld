@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Barcode } from "@/components/Barcode";
+import { productListUrl, rememberEditedProduct } from "@/lib/productListReturn";
 import { useBarcodeScanner } from "./useBarcodeScanner";
 import { PRODUCT_UNITS } from "@/lib/constants";
 import { formatNaira, marginPercent, markupPercent, parseMoneyInput } from "@/lib/money";
@@ -41,6 +42,8 @@ export interface ProductFormValues {
   sellingPriceKobo: number;
   wholesalePriceKobo: number;
   wholesaleMinQty: number;
+  packQty?: number;
+  packPriceKobo?: number;
   minStock: number;
   trackExpiry: boolean;
   expiryDate: string | null;
@@ -64,6 +67,8 @@ interface FormState {
   sellingPrice: string;
   wholesalePrice: string;
   wholesaleMinQty: string;
+  packQty: string;
+  packPrice: string;
   minStock: string;
   openingStock: string;
   trackExpiry: boolean;
@@ -84,7 +89,9 @@ const BLANK: FormState = {
   costPrice: "",
   sellingPrice: "",
   wholesalePrice: "",
-  wholesaleMinQty: "12",
+  wholesaleMinQty: "",
+  packQty: "",
+  packPrice: "",
   minStock: "0",
   openingStock: "",
   trackExpiry: false,
@@ -107,7 +114,10 @@ function seedFrom(product: ProductFormValues): FormState {
     costPrice: naira(product.costPriceKobo),
     sellingPrice: naira(product.sellingPriceKobo),
     wholesalePrice: naira(product.wholesalePriceKobo),
-    wholesaleMinQty: String(product.wholesaleMinQty),
+    // Only shown when the product is sold wholesale, so a blank box means "not set".
+    wholesaleMinQty: product.wholesalePriceKobo > 0 ? String(product.wholesaleMinQty) : "",
+    packQty: product.packQty ? String(product.packQty) : "",
+    packPrice: naira(product.packPriceKobo ?? 0),
     minStock: String(product.minStock),
     openingStock: "",
     trackExpiry: product.trackExpiry,
@@ -127,6 +137,8 @@ const FIELD_BY_ID: Record<string, keyof FormState> = {
   "pf-selling": "sellingPrice",
   "pf-wholesale": "wholesalePrice",
   "pf-wholesale-qty": "wholesaleMinQty",
+  "pf-pack-qty": "packQty",
+  "pf-pack-price": "packPrice",
   "pf-minstock": "minStock",
   "pf-opening": "openingStock",
 };
@@ -285,7 +297,9 @@ export function ProductForm({
       description: form.description,
       sellingPrice: form.sellingPrice,
       wholesalePrice: form.wholesalePrice,
-      wholesaleMinQty: form.wholesaleMinQty,
+      wholesaleMinQty: form.wholesaleMinQty.trim() || "12",
+      packQty: form.packQty.trim() || "0",
+      packPrice: form.packPrice,
       minStock: form.minStock,
       trackExpiry: form.trackExpiry,
       expiryDate: form.expiryDate,
@@ -341,16 +355,24 @@ export function ProductForm({
         return;
       }
 
-      router.push("/products");
-      router.refresh();
+      // Back to the same page of the list, scrolled to this product.
+      if (editing && productId) rememberEditedProduct(productId);
+      // Going to the list loads it fresh from the server. A refresh() on top
+      // would load it a second time and undo the scroll to this product.
+      router.push(editing ? productListUrl() : "/products");
+      if (!editing) router.refresh();
     } catch {
       setProblem("Couldn't reach the server. Check your connection and try again.");
       setSaving(false);
     }
   }
 
+  // The wholesale price is for the whole lot, so compare it with buying that many singly.
+  const lotQty = Math.max(1, Number(form.wholesaleMinQty) || 1);
   const priceHint =
-    wholesaleKobo > 0 && sellingKobo > 0 && wholesaleKobo > sellingKobo;
+    wholesaleKobo > 0 && sellingKobo > 0 && wholesaleKobo > sellingKobo * lotQty
+      ? `This is more than buying ${lotQty} one by one. Enter the price for all ${lotQty} together.`
+      : "";
 
   return (
     <form
@@ -636,41 +658,47 @@ export function ProductForm({
               </p>
             )}
 
-            <div className="mt-3.5 grid gap-3.5 sm:grid-cols-2">
-              <Field
-                label="Wholesale price"
-                htmlFor="pf-wholesale"
-                error={errors.wholesalePrice}
-                hint={priceHint ? undefined : "Leave at 0 if you don't sell in bulk."}
-              >
-                <MoneyInput
-                  id="pf-wholesale"
-                  value={form.wholesalePrice}
-                  onChange={(v) => set("wholesalePrice", v)}
-                  placeholder="0"
-                  invalid={Boolean(errors.wholesalePrice || priceHint)}
-                />
-              </Field>
+            {/* ── Selling in bulk: optional. A product can be sold by the
+                unit only, or also as a wholesale lot and/or a whole pack. ── */}
+            <div className="mt-4 rounded-xl border border-hairline bg-canvas/60 p-3.5">
+              <p className="text-sm font-semibold text-ink-900">Sell in bulk too? (optional)</p>
+              <p className="mt-0.5 text-xs text-ink-500">
+                Leave these empty if you only sell this one by one. Prices here are for the{" "}
+                <strong className="text-ink-700">whole</strong> wholesale or pack, not each.
+              </p>
 
-              <Field
-                label="Wholesale starts at"
-                htmlFor="pf-wholesale-qty"
-                error={errors.wholesaleMinQty}
-              >
-                <div className="flex items-center gap-2">
-                  <input
-                    id="pf-wholesale-qty"
-                    className="input"
-                    value={form.wholesaleMinQty}
-                    onChange={(e) => set("wholesaleMinQty", e.target.value)}
-                    inputMode="numeric"
-                    aria-invalid={Boolean(errors.wholesaleMinQty)}
-                  />
-                  <span className="shrink-0 text-sm text-ink-500">
-                    {unitLabel(form.unit)}
-                  </span>
-                </div>
-              </Field>
+              <BulkRow
+                tone="brand"
+                title="Wholesale"
+                qtyId="pf-wholesale-qty"
+                priceId="pf-wholesale"
+                qty={form.wholesaleMinQty}
+                price={form.wholesalePrice}
+                unit={unitLabel(form.unit)}
+                unitPrice={form.sellingPrice}
+                qtyLabel="How many make one wholesale"
+                priceLabel="Price for one wholesale"
+                qtyError={errors.wholesaleMinQty}
+                priceError={errors.wholesalePrice || priceHint || undefined}
+                onQty={(v) => set("wholesaleMinQty", v)}
+                onPrice={(v) => set("wholesalePrice", v)}
+              />
+              <BulkRow
+                tone="good"
+                title="Pack / carton"
+                qtyId="pf-pack-qty"
+                priceId="pf-pack-price"
+                qty={form.packQty}
+                price={form.packPrice}
+                unit={unitLabel(form.unit)}
+                unitPrice={form.sellingPrice}
+                qtyLabel="How many in one pack"
+                priceLabel="Price for one pack"
+                qtyError={errors.packQty}
+                priceError={errors.packPrice}
+                onQty={(v) => set("packQty", v)}
+                onPrice={(v) => set("packPrice", v)}
+              />
             </div>
           </section>
 
@@ -818,7 +846,16 @@ export function ProductForm({
               {problem}
             </span>
           )}
-          <a href="/products" className="btn btn-ghost">
+          <a
+            href="/products"
+            className="btn btn-ghost"
+            onClick={(e) => {
+              // Same page of the list you came from, not page 1.
+              e.preventDefault();
+              if (editing && productId) rememberEditedProduct(productId);
+              router.push(editing ? productListUrl() : "/products");
+            }}
+          >
             Cancel
           </a>
           {!editing && (
@@ -1164,4 +1201,81 @@ async function compress(file: File): Promise<string> {
     out = canvas.toDataURL("image/jpeg", quality);
   }
   return out;
+}
+
+
+/**
+ * One way of selling in bulk: how many units it holds and what the whole
+ * thing costs, with the per-unit price worked out underneath so the shop can
+ * check it at a glance ("12 for ₦5,400 = ₦450 each, saves ₦50 each").
+ */
+function BulkRow({
+  tone,
+  title,
+  qtyId,
+  priceId,
+  qty,
+  price,
+  unit,
+  unitPrice,
+  qtyLabel,
+  priceLabel,
+  qtyError,
+  priceError,
+  onQty,
+  onPrice,
+}: {
+  tone: "brand" | "good";
+  title: string;
+  qtyId: string;
+  priceId: string;
+  qty: string;
+  price: string;
+  unit: string;
+  unitPrice: string;
+  qtyLabel: string;
+  priceLabel: string;
+  qtyError?: string;
+  priceError?: string;
+  onQty: (v: string) => void;
+  onPrice: (v: string) => void;
+}) {
+  const n = Number(qty);
+  const total = Number(String(price).replace(/[^0-9.]/g, ""));
+  const single = Number(String(unitPrice).replace(/[^0-9.]/g, ""));
+  const each = n >= 1 && total > 0 ? total / n : null;
+  const fmt = (v: number) => `₦${v.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+  return (
+    <div className="mt-3 border-t border-hairline pt-3">
+      <p className={`mb-2 text-xs font-bold uppercase tracking-wide ${tone === "brand" ? "text-brand-800" : "text-good-700"}`}>
+        {title}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={qtyLabel} htmlFor={qtyId} error={qtyError}>
+          <div className="flex items-center gap-2">
+            <input
+              id={qtyId}
+              className="input"
+              value={qty}
+              onChange={(e) => onQty(e.target.value.replace(/[^0-9]/g, ""))}
+              inputMode="numeric"
+              placeholder="e.g. 6"
+              aria-invalid={Boolean(qtyError)}
+            />
+            <span className="shrink-0 text-sm text-ink-500">{unit}</span>
+          </div>
+        </Field>
+        <Field label={priceLabel} htmlFor={priceId} error={priceError}>
+          <MoneyInput id={priceId} value={price} onChange={onPrice} placeholder="0" invalid={Boolean(priceError)} />
+        </Field>
+      </div>
+      {each !== null ? (
+        <p className="mt-1.5 text-xs text-ink-600">
+          {n} {unit} for {fmt(total)} = <strong className="text-ink-900">{fmt(each)} each</strong>
+          {single > each ? <span className="text-good-700"> · saves {fmt(single - each)} each</span> : null}
+          {". "}Selling 10 takes {n * 10} {unit} from stock.
+        </p>
+      ) : null}
+    </div>
+  );
 }

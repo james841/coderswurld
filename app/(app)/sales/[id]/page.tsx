@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { sellUnitLabel } from "@/lib/pos";
 import { parseReceiptDesign, toReceiptWidth } from "@/lib/receiptDesign";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
@@ -79,6 +80,10 @@ export default async function SaleDetailPage({
           discountKobo: true,
           lineTotalKobo: true,
           priceType: true,
+          sellUnit: true,
+          sellQty: true,
+          sellSize: true,
+          sellPriceKobo: true,
         },
       },
     },
@@ -129,13 +134,19 @@ export default async function SaleDetailPage({
     cashierName: sale.cashier.name,
     customer: sale.customer,
     branch: sale.branch,
+    // A line sold as wholesale lots or packs shows as it was sold
+    // ("10 wholesale (6 pcs)"), not as the 60 single units it took from stock.
     items: sale.items.map((it) => ({
       id: it.id,
       productName: it.productName,
       sku: it.sku,
-      unit: it.unit,
-      quantity: it.quantity,
-      unitPriceKobo: it.unitPriceKobo,
+      ...(it.sellUnit !== "UNIT" && it.sellQty > 0
+        ? {
+            unit: sellUnitLabel(it.sellUnit, it.sellSize, it.unit),
+            quantity: it.sellQty,
+            unitPriceKobo: it.sellPriceKobo,
+          }
+        : { unit: it.unit, quantity: it.quantity, unitPriceKobo: it.unitPriceKobo }),
       discountKobo: it.discountKobo,
       lineTotalKobo: it.lineTotalKobo,
       priceType: it.priceType,

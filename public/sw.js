@@ -23,14 +23,71 @@
  * not part of the app bundle.
  */
 
-const VERSION = "v4"; // v4: the Offline view
+const VERSION = "v6"; // v6: offline in ~3s, remembered across restarts, lands on the till
 const STATIC_CACHE = `cw-static-${VERSION}`; // hashed build files: safe forever
 const PAGES_CACHE = `cw-pages-${VERSION}`; // the till's HTML: one entry
 const TILL_PATH = "/pos";
 /** The Offline view: products, stock and recent sales from this computer's saved copy. */
 const OFFLINE_PATH = "/offline";
 const MAX_STATIC_ENTRIES = 400;
-const NAVIGATION_TIMEOUT_MS = 5000;
+// A working connection answers a page in well under 3 seconds. Past that, the
+// saved copy opens instead: the till still sends sales once the line is back.
+const NAVIGATION_TIMEOUT_MS = 3000;
+/** Where a signed-in person lands with no internet: the till, when it's saved. */
+const ENTRY_PATHS = new Set(["/", "/launch", "/signin", "/dashboard", "/sales"]);
+// After a page load fails, assume the line is still bad for this long and open
+// saved pages at once, instead of making every click wait for the timeout.
+const RECENT_FAIL_MS = 30000;
+let lastNetFailAt = 0;
+// The browser stops this worker when idle and the memory above is lost, so the
+// last failure time is also kept in the cache: the next start remembers it
+// and opens the saved pages at once instead of waiting out the timeout again.
+const NET_STATE_URL = "/__cw-net-state";
+let netStateLoaded = false;
+async function loadNetState() {
+  if (netStateLoaded) return;
+  netStateLoaded = true;
+  try {
+    const hit = await (await caches.open(PAGES_CACHE)).match(NET_STATE_URL);
+    if (hit) lastNetFailAt = Math.max(lastNetFailAt, Number(await hit.text()) || 0);
+  } catch {
+    /* ignore */
+  }
+}
+function saveNetState() {
+  caches
+    .open(PAGES_CACHE)
+    .then((c) => c.put(NET_STATE_URL, new Response(String(lastNetFailAt))))
+    .catch(() => {});
+}
+
+/**
+ * fetch with a real time limit: on timeout the request is cancelled, which
+ * frees the browser's connection to the site (a slow line otherwise fills all
+ * six with stuck requests and everything queues behind them).
+ */
+async function fetchWithin(request, ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    const response = await fetch(request, { signal: controller.signal });
+    if (lastNetFailAt) {
+      lastNetFailAt = 0;
+      saveNetState();
+    }
+    return response;
+  } catch (error) {
+    lastNetFailAt = Date.now();
+    saveNetState();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function netRecentlyFailed() {
+  return (self.navigator && self.navigator.onLine === false) || Date.now() - lastNetFailAt < RECENT_FAIL_MS;
+}
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -95,7 +152,7 @@ function isKeepableTillPage(response) {
  */
 async function warmPage(path) {
   try {
-    const response = await fetch(path, { credentials: "same-origin", cache: "no-store" });
+    const response = await fetchWithin(new Request(path, { credentials: "same-origin", cache: "no-store" }), 15000);
     if (!isKeepableTillPage(response)) return;
     const html = await response.clone().text();
     const pages = await caches.open(PAGES_CACHE);
@@ -147,16 +204,23 @@ function offlinePage(tillSaved) {
 }
 
 async function handleTillNavigation(request) {
+  await loadNetState();
   const pages = await caches.open(PAGES_CACHE);
+  // The line failed moments ago: open the saved till at once, and quietly try
+  // to refresh the saved copy in the background for next time.
+  if (netRecentlyFailed()) {
+    const saved = await pages.match(TILL_PATH);
+    if (saved) {
+      warmPage(TILL_PATH).catch(() => {});
+      return saved;
+    }
+  }
   try {
     // A slow, half-dead connection is the common case in a shop — worse than
     // none at all, because nothing fails quickly. Give the network five
     // seconds, then open the saved till instead of leaving a cashier staring
     // at a blank tab.
-    const response = await Promise.race([
-      fetch(request),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), NAVIGATION_TIMEOUT_MS)),
-    ]);
+    const response = await fetchWithin(request, NAVIGATION_TIMEOUT_MS);
     if (isKeepableTillPage(response)) {
       await pages.put(TILL_PATH, response.clone());
     }
@@ -168,12 +232,14 @@ async function handleTillNavigation(request) {
 }
 
 async function handleOfflineViewNavigation(request) {
+  await loadNetState();
   const pages = await caches.open(PAGES_CACHE);
+  if (netRecentlyFailed()) {
+    const saved = await pages.match(OFFLINE_PATH);
+    if (saved) return saved;
+  }
   try {
-    const response = await Promise.race([
-      fetch(request),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), NAVIGATION_TIMEOUT_MS)),
-    ]);
+    const response = await fetchWithin(request, NAVIGATION_TIMEOUT_MS);
     if (isKeepableTillPage(response)) await pages.put(OFFLINE_PATH, response.clone());
     return response;
   } catch {
@@ -182,22 +248,35 @@ async function handleOfflineViewNavigation(request) {
 }
 
 async function handleOtherNavigation(request) {
-  try {
-    return await fetch(request);
-  } catch {
-    const pages = await caches.open(PAGES_CACHE);
-    // Back office with no internet: open the Offline view (saved products,
-    // stock and recent sales) instead of a dead end.
+  await loadNetState();
+  const path = new URL(request.url).pathname;
+  const pages = await caches.open(PAGES_CACHE);
+  // With no internet, where should this go? Opening the app, signing in or the
+  // dashboard: straight to the saved till, because selling is what matters
+  // then. Any other back-office page: the Offline view (saved products, stock
+  // and sales). Nothing saved: an honest offline notice.
+  const offlineAnswer = async () => {
+    const tillSaved = Boolean(await pages.match(TILL_PATH));
+    if (tillSaved && ENTRY_PATHS.has(path)) {
+      return Response.redirect(new URL(TILL_PATH, self.location.origin).href, 302);
+    }
     if (await pages.match(OFFLINE_PATH)) {
       return Response.redirect(new URL(OFFLINE_PATH, self.location.origin).href, 302);
     }
-    const tillSaved = Boolean(await pages.match(TILL_PATH));
-    // The installed app opens at /launch. With no network, go straight to the
-    // saved till rather than an offline notice: selling is what matters then.
-    if (tillSaved && new URL(request.url).pathname === "/launch") {
-      return Response.redirect(new URL(TILL_PATH, self.location.origin).href, 302);
-    }
-    return offlinePage(tillSaved);
+    if (tillSaved) return Response.redirect(new URL(TILL_PATH, self.location.origin).href, 302);
+    return offlinePage(false);
+  };
+  // Failed moments ago (or the browser says offline): don't wait at all.
+  if (netRecentlyFailed()) {
+    // Keep checking quietly, so the app goes back online by itself.
+    fetchWithin(new Request("/api/pos/time", { cache: "no-store" }), 4000).catch(() => {});
+    return offlineAnswer();
+  }
+  try {
+    // Back-office pages do more work than the till, so they get a little longer.
+    return await fetchWithin(request, NAVIGATION_TIMEOUT_MS + 1000);
+  } catch {
+    return offlineAnswer();
   }
 }
 

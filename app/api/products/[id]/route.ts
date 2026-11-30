@@ -56,6 +56,8 @@ export async function GET(
         costPriceKobo: true,
         wholesalePriceKobo: true,
         wholesaleMinQty: true,
+        packQty: true,
+        packPriceKobo: true,
         minStock: true,
         trackExpiry: true,
         expiryDate: true,
@@ -149,6 +151,9 @@ export async function PATCH(
         costPriceKobo: true,
         sellingPriceKobo: true,
         wholesalePriceKobo: true,
+        wholesaleMinQty: true,
+        packQty: true,
+        packPriceKobo: true,
         trackExpiry: true,
         expiryDate: true,
         isActive: true,
@@ -167,6 +172,9 @@ export async function PATCH(
       costPrice: parsed.costPrice ?? existing.costPriceKobo,
       sellingPrice: parsed.sellingPrice ?? existing.sellingPriceKobo,
       wholesalePrice: parsed.wholesalePrice ?? existing.wholesalePriceKobo,
+      wholesaleMinQty: parsed.wholesaleMinQty ?? existing.wholesaleMinQty,
+      packQty: parsed.packQty ?? existing.packQty,
+      packPrice: parsed.packPrice ?? existing.packPriceKobo,
       trackExpiry: parsed.trackExpiry ?? existing.trackExpiry,
       expiryDate:
         parsed.expiryDate !== undefined ? parsed.expiryDate : existing.expiryDate,
@@ -194,6 +202,8 @@ export async function PATCH(
     if (parsed.sellingPrice !== undefined) data.sellingPriceKobo = parsed.sellingPrice;
     if (parsed.wholesalePrice !== undefined) data.wholesalePriceKobo = parsed.wholesalePrice;
     if (parsed.wholesaleMinQty !== undefined) data.wholesaleMinQty = parsed.wholesaleMinQty;
+    if (parsed.packQty !== undefined) data.packQty = parsed.packQty;
+    if (parsed.packPrice !== undefined) data.packPriceKobo = parsed.packPrice;
     if (parsed.minStock !== undefined) data.minStock = parsed.minStock;
     if (parsed.imageUrl !== undefined) data.imageUrl = parsed.imageUrl;
     if (parsed.imageThumb !== undefined) data.imageThumb = parsed.imageThumb;

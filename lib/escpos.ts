@@ -98,7 +98,11 @@ class Receipt {
     return this;
   }
   rule(ch = "-") {
-    return this.line(ch.repeat(this.cols));
+    return this.line(ch.repeat(Math.ceil(this.cols / ch.length)).slice(0, this.cols));
+  }
+  /** White letters on black, for the Bold style's total bar. */
+  reverse(on: boolean) {
+    return this.raw(GS, 0x42, on ? 1 : 0);
   }
   wrapped(s: string, width = this.cols) {
     wrap(toPrinterText(s), width).forEach((l) => this.line(l));
@@ -170,7 +174,8 @@ async function logoBits(img: HTMLImageElement, maxDots: number) {
 export async function sheetToEscPos(sheet: HTMLElement, opts: { openDrawer?: boolean } = {}): Promise<Uint8Array> {
   const cols = columnsFor(sheet.getAttribute("data-width"));
   const r = new Receipt(cols);
-  const ruleChar = sheet.getAttribute("data-style") === "BOLD" ? "=" : "-";
+  const style = sheet.getAttribute("data-style");
+  const ruleChar = style === "BOLD" ? "=" : style === "CLASSIC" ? "- " : "-";
   r.raw(ESC, 0x40).raw(ESC, 0x74, 0); // reset, plain character set
 
   for (const block of [...sheet.children]) {
@@ -198,7 +203,14 @@ export async function sheetToEscPos(sheet: HTMLElement, opts: { openDrawer?: boo
       for (const el of [...block.children]) {
         const [left, right] = rowParts(el);
         if (el.classList.contains("r-total")) {
-          r.bold(true).size(1, 2).row(left, right).size(1, 1).bold(false);
+          // Bold: a solid black bar. Modern: ruled above and below. Classic: plain.
+          if (style === "BOLD") {
+            r.bold(true).size(1, 2).reverse(true).row(` ${left}`, `${right} `).reverse(false).size(1, 1).bold(false);
+          } else if (style === "MODERN") {
+            r.rule("=").bold(true).size(1, 2).row(left, right).size(1, 1).bold(false).rule("=");
+          } else {
+            r.bold(true).size(1, 2).row(left, right).size(1, 1).bold(false);
+          }
         } else {
           const strong = el.classList.contains("r-strong");
           if (strong) r.bold(true);
@@ -245,4 +257,66 @@ export async function sheetToEscPos(sheet: HTMLElement, opts: { openDrawer?: boo
   if (opts.openDrawer) r.raw(ESC, 0x70, 0, 25, 250); // kick the cash drawer
   r.raw(GS, 0x56, 66, 0); // cut
   return r.done();
+}
+
+
+/**
+ * Print the receipt exactly as designed: draw the on-screen receipt as a
+ * black-and-white picture and send that. The style (Classic, Modern, Bold),
+ * the lettering, the black total bar and the logo all come out as they look on
+ * screen, instead of in the printer's own plain letters. A little slower than
+ * text, still well under a second on USB.
+ */
+export async function sheetToEscPosImage(
+  sheet: HTMLElement,
+  opts: { openDrawer?: boolean } = {},
+): Promise<Uint8Array> {
+  const { toCanvas } = await import("html-to-image");
+  // The printable width in dots: 576 on 80mm paper, 384 on 58mm.
+  const dots = sheet.getAttribute("data-width") === "58mm" ? 384 : 576;
+  const cssWidth = sheet.getBoundingClientRect().width || 300;
+  const canvas = await toCanvas(sheet, {
+    backgroundColor: "#ffffff",
+    pixelRatio: dots / cssWidth,
+    cacheBust: false,
+    // On screen the sheet may have a shadow or rounded corners; paper doesn't.
+    style: { boxShadow: "none", borderRadius: "0", margin: "0" },
+  });
+  const width = Math.min(dots, canvas.width);
+  const height = Math.round((canvas.height * width) / canvas.width);
+  const out = document.createElement("canvas");
+  out.width = width;
+  out.height = height;
+  const ctx = out.getContext("2d");
+  if (!ctx) throw new Error("Couldn't draw the receipt.");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(canvas, 0, 0, width, height);
+  const px = ctx.getImageData(0, 0, width, height).data;
+
+  const bytesPerRow = Math.ceil(width / 8);
+  const bytes: number[] = [ESC, 0x40]; // reset
+  bytes.push(ESC, 0x61, 1); // centre the picture on the paper
+  // Sent in bands of 128 rows: some printers drop a single very tall picture.
+  for (let top = 0; top < height; top += 128) {
+    const rows = Math.min(128, height - top);
+    bytes.push(GS, 0x76, 0x30, 0, bytesPerRow & 0xff, bytesPerRow >> 8, rows & 0xff, rows >> 8);
+    for (let y = top; y < top + rows; y++) {
+      for (let bx = 0; bx < bytesPerRow; bx++) {
+        let b = 0;
+        for (let bit = 0; bit < 8; bit++) {
+          const x = bx * 8 + bit;
+          if (x >= width) continue;
+          const i = (y * width + x) * 4;
+          const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+          if (lum < 160) b |= 0x80 >> bit;
+        }
+        bytes.push(b);
+      }
+    }
+  }
+  bytes.push(ESC, 0x64, 4); // feed past the cutter
+  if (opts.openDrawer) bytes.push(ESC, 0x70, 0, 25, 250);
+  bytes.push(GS, 0x56, 66, 0); // cut
+  return new Uint8Array(bytes);
 }

@@ -1,12 +1,16 @@
 "use client";
 
+import { fetchWithTimeout, netRecentlyFailed } from "@/lib/net";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChangeConfirm, confirmAction } from "@/components/ChangeConfirm";
 import { type ReceiptDesign, type ReceiptWidth } from "@/lib/receiptDesign";
 import { InstallAppButton } from "@/components/InstallAppButton";
 import { useRouter } from "next/navigation";
 import {
+  ChevronLeft,
+  ChevronRight,
   Keyboard,
+  Users,
   LogOut,
   Minus,
   Moon,
@@ -25,7 +29,10 @@ import {
 
 import {
   computeTotals,
-  resolveUnitPrice,
+  sellOption,
+  sellOptions,
+  sellUnitLabel,
+  type SellUnit,
   type PriceType,
   type SaleResult,
 } from "@/lib/pos";
@@ -115,17 +122,26 @@ export interface PosBootstrap {
 }
 
 interface CartLine {
-  /** productId + price mode, so one product can sit on two lines: some retail, some wholesale. */
+  /** productId + how it's sold, so one product can sit on up to three lines: units, wholesale lots, packs. */
   key: string;
   product: StoredProduct;
+  /** How many of the sell unit: 10 here with WHOLESALE means ten wholesale lots. */
   quantity: number;
   discountKobo: number;
-  /** Retail or wholesale for this item alone. Missing on baskets saved by the old till. */
+  /** Left on baskets saved by the old till. */
   priceMode?: PriceMode;
+  /** UNIT, a WHOLESALE lot or a PACK. Missing on older baskets: units. */
+  sellUnit?: SellUnit;
 }
 
-function lineKey(productId: string, mode: PriceMode): string {
-  return `${productId}:${mode}`;
+function lineKey(productId: string, unit: SellUnit): string {
+  return `${productId}:${unit}`;
+}
+
+/** The till's old two price modes, as sell units. */
+function toSellUnit(mode: SellUnit | PriceMode | undefined): SellUnit {
+  if (mode === "WHOLESALE" || mode === "PACK") return mode;
+  return "UNIT";
 }
 
 /**
@@ -147,7 +163,8 @@ interface Ticket {
 }
 
 /** More than this and the tabs stop being readable; it is a queue, not a warehouse. */
-const MAX_TICKETS = 8;
+/** Customers that can be held at once. A busy shop at closing time can queue many. */
+const MAX_TICKETS = 30;
 
 function makeTicket(n: number, mode: PriceMode): Ticket {
   return {
@@ -162,8 +179,14 @@ function makeTicket(n: number, mode: PriceMode): Ticket {
 
 interface ResolvedLine {
   line: CartLine;
+  /** Price of ONE of what's being sold (a unit, a lot or a pack). */
   unitPriceKobo: number;
   priceType: PriceType;
+  sellUnit: SellUnit;
+  /** Units in one of what's being sold. */
+  size: number;
+  /** Single units leaving stock for this line. */
+  units: number;
   lineTotalKobo: number;
   available: number;
   over: boolean;
@@ -180,7 +203,66 @@ export default function Till({
   bootstrap: PosBootstrap;
   initialTheme?: "light" | "dark";
 }) {
-  const { org, branch, cashier, settings, permissions } = bootstrap;
+  const { org: bootOrg, branch, cashier, settings: bootSettings, permissions } = bootstrap;
+
+  // Receipt look, kept up to date while the till stays open: a manager can
+  // change the design at noon and the next receipt uses it, no reload needed.
+  type ReceiptLook = Pick<
+    PosBootstrap["settings"],
+    | "receiptWidth"
+    | "receiptHeader"
+    | "receiptFooter"
+    | "receiptShowLogo"
+    | "receiptShowCashier"
+    | "receiptAutoPrint"
+    | "receiptDesign"
+  > & { logoUrl: string | null };
+  // Offline, start from the newest look this computer has seen.
+  const [look, setLook] = useState<ReceiptLook | null>(() => {
+    if (typeof window === "undefined" || navigator.onLine) return null;
+    try {
+      const saved = window.localStorage.getItem(`cw:receipt-look:${bootstrap.org.id}`);
+      return saved ? (JSON.parse(saved) as ReceiptLook) : null;
+    } catch {
+      return null;
+    }
+  });
+  const settings = useMemo(() => (look ? { ...bootSettings, ...look } : bootSettings), [bootSettings, look]);
+  const org = useMemo(() => (look ? { ...bootOrg, logoUrl: look.logoUrl } : bootOrg), [bootOrg, look]);
+  useEffect(() => {
+    const KEY = `cw:receipt-look:${bootOrg.id}`;
+    let stopped = false;
+    const refresh = async () => {
+      if (!navigator.onLine || document.hidden) return;
+      try {
+        const res = await fetchWithTimeout("/api/pos/receipt-settings", { cache: "no-store" }, 8000);
+        if (!res.ok) return;
+        const next = (await res.json()) as ReceiptLook;
+        if (stopped) return;
+        setLook(next);
+        try {
+          window.localStorage.setItem(KEY, JSON.stringify(next));
+        } catch {
+          /* storage full: fine */
+        }
+      } catch {
+        /* offline: keep what we have */
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 2 * 60_000);
+    const onShow = () => {
+      if (!document.hidden) void refresh();
+    };
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("online", onShow);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("online", onShow);
+    };
+  }, [bootOrg.id]);
 
   // Dark blue mode, shared with the back office through the same cookie.
   const [theme, setTheme] = useState<"light" | "dark">(initialTheme);
@@ -227,7 +309,7 @@ export default function Till({
       if (typeof navigator !== "undefined" && !navigator.onLine) return;
       try {
         const sent = Date.now();
-        const res = await fetch("/api/pos/time", { cache: "no-store" });
+        const res = await fetchWithTimeout("/api/pos/time", { cache: "no-store" }, 6000);
         if (!res.ok) return;
         const { now } = (await res.json()) as { now: string };
         const here = (sent + Date.now()) / 2;
@@ -254,6 +336,8 @@ export default function Till({
     makeTicket(1, settings.defaultPriceMode),
   ]);
   const [activeId, setActiveId] = useState<string>(() => tickets[0].id);
+  /** The "all customers" list is open. */
+  const [showAllTickets, setShowAllTickets] = useState(false);
   const ticketSeq = useRef(1);
   /** True once saved customers have been read back. Saving waits for this,
    *  so the blank starting customer can never overwrite the saved ones. */
@@ -435,11 +519,11 @@ export default function Till({
           } catch {
             /* send as stored */
           }
-          const res = await fetch("/api/pos/sales", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body,
-          });
+          const res = await fetchWithTimeout(
+            "/api/pos/sales",
+            { method: "POST", headers: { "content-type": "application/json" }, body },
+            15000,
+          );
           if (res.ok) {
             const data = (await res.json()) as SaleResult;
             await applyStockDeltas(db, data.stock);
@@ -467,10 +551,14 @@ export default function Till({
       setStuck(await listStuck(db));
     };
 
+    // One sync at a time: on a slow line a new one every 20 seconds would pile
+    // up stuck requests and use up the browser's connections to the site.
+    let running = false;
     const tick = async () => {
-      if (stopped || (typeof navigator !== "undefined" && !navigator.onLine))
+      if (stopped || running || (typeof navigator !== "undefined" && !navigator.onLine))
         return;
       if (typeof document !== "undefined" && document.hidden) return;
+      running = true;
       try {
         setSyncing(true);
         await flushQueue();
@@ -494,6 +582,7 @@ export default function Till({
           setSyncError(signedOut ? "Sign in again to send saved sales." : error instanceof Error ? error.message : "Sync failed.");
         }
       } finally {
+        running = false;
         if (!stopped) setSyncing(false);
       }
     };
@@ -549,6 +638,11 @@ export default function Till({
         return;
       }
       if (receipt || payOpen) return;
+      if (e.key === "F3") {
+        e.preventDefault();
+        setShowAllTickets((v) => !v);
+        return;
+      }
       if (e.key === "F2") {
         e.preventDefault();
         shortcuts.current.newCustomer();
@@ -635,52 +729,46 @@ export default function Till({
   );
 
   const resolved: ResolvedLine[] = useMemo(() => {
+    // A held sale may be hours old: price it from today's catalogue, not the
+    // copy saved when the item was scanned. A pack or lot the product no
+    // longer has falls back to single units.
+    const priced = cart.map((saved) => {
+      const product = productsById.get(saved.product.id) ?? saved.product;
+      const option =
+        sellOption(product, toSellUnit(saved.sellUnit)) ?? sellOption(product, "UNIT")!;
+      return { saved, product, option, units: round3(saved.quantity * option.size) };
+    });
     const perProduct = new Map<string, number>();
-    for (const l of cart)
-      perProduct.set(
-        l.product.id,
-        (perProduct.get(l.product.id) ?? 0) + l.quantity,
-      );
-    return cart.map((saved) => {
-      // A held sale may be hours old: price it from today's catalogue, not the
-      // copy saved when the item was scanned.
-      const line = {
+    for (const p of priced) perProduct.set(p.product.id, (perProduct.get(p.product.id) ?? 0) + p.units);
+    return priced.map(({ saved, product, option, units }) => {
+      const line: CartLine = {
         ...saved,
-        product: productsById.get(saved.product.id) ?? saved.product,
-        priceMode: saved.priceMode ?? priceMode,
+        product,
+        sellUnit: option.sellUnit,
+        priceMode: option.sellUnit === "WHOLESALE" ? "WHOLESALE" : "RETAIL",
       };
-      const r = resolveUnitPrice(
-        line.product,
-        line.quantity,
-        line.priceMode,
-        settings.autoWholesale,
-      );
       const lineTotalKobo = Math.max(
         0,
-        Math.round(r.unitPriceKobo * line.quantity) - line.discountKobo,
+        Math.round(option.priceKobo * line.quantity) - line.discountKobo,
       );
-      const available = stock.get(line.product.id) ?? 0;
+      const available = stock.get(product.id) ?? 0;
       return {
         line,
-        unitPriceKobo: r.unitPriceKobo,
-        priceType: r.priceType,
+        unitPriceKobo: option.priceKobo,
+        priceType: (option.sellUnit === "WHOLESALE" ? "WHOLESALE" : "RETAIL") as PriceType,
+        sellUnit: option.sellUnit,
+        size: option.size,
+        units,
         lineTotalKobo,
         available,
-        // The same product can be on two lines (retail and wholesale), so check
-        // the stock against both together, not each line alone.
+        // One product can be on several lines (units, lots, packs), so check
+        // the stock against all of them together, not each line alone.
         over:
           !settings.allowNegativeStock &&
-          (perProduct.get(line.product.id) ?? 0) > available,
+          (perProduct.get(product.id) ?? 0) > available,
       };
     });
-  }, [
-    cart,
-    productsById,
-    priceMode,
-    settings.autoWholesale,
-    settings.allowNegativeStock,
-    stock,
-  ]);
+  }, [cart, productsById, settings.allowNegativeStock, stock]);
 
   const totals = useMemo(() => {
     return computeTotals(
@@ -706,36 +794,31 @@ export default function Till({
     settings.vatInclusive,
   ]);
 
-  const itemCount = round3(cart.reduce((n, l) => n + l.quantity, 0));
+  const itemCount = round3(resolved.reduce((n, r) => n + r.line.quantity, 0));
 
   /** How many of each product are already in THIS customer's basket, for the tile badges. */
   const inCart = useMemo(() => {
     const m = new Map<string, number>();
-    for (const l of cart)
-      m.set(l.product.id, round3((m.get(l.product.id) ?? 0) + l.quantity));
+    for (const r of resolved)
+      m.set(r.line.product.id, round3((m.get(r.line.product.id) ?? 0) + r.units));
     return m;
-  }, [cart]);
+  }, [resolved]);
   const stockBlocked = resolved.some((r) => r.over);
 
   // ── Cart operations ─────────────────────────────────────────────────────────
   const addToCart = useCallback(
     (
       product: StoredProduct,
-      mode: PriceMode = settings.defaultPriceMode,
+      mode: SellUnit | PriceMode = settings.defaultPriceMode,
       qty = 1,
     ) => {
-      // A product with no wholesale price can only be sold at retail.
-      const realMode: PriceMode =
-        mode === "WHOLESALE" && product.wholesalePriceKobo > 0
-          ? "WHOLESALE"
-          : "RETAIL";
-      const key = lineKey(product.id, realMode);
+      // Sold the way asked, if the product is sold that way; otherwise by the unit.
+      const realUnit: SellUnit = sellOption(product, toSellUnit(mode))?.sellUnit ?? "UNIT";
+      const key = lineKey(product.id, realUnit);
       updateActive((t) => {
-        const i = t.cart.findIndex(
-          (l) =>
-            l.key === key ||
-            (l.key === product.id && (l.priceMode ?? t.priceMode) === realMode),
-        );
+        // Tapping "wholesale" again adds another lot to the SAME line:
+        // "Dettol, 10 wholesale", never ten separate Dettol lines.
+        const i = t.cart.findIndex((l) => l.key === key);
         if (i >= 0) {
           const next = [...t.cart];
           next[i] = { ...next[i], quantity: round3(next[i].quantity + qty) };
@@ -750,7 +833,8 @@ export default function Till({
               product,
               quantity: qty,
               discountKobo: 0,
-              priceMode: realMode,
+              sellUnit: realUnit,
+              priceMode: realUnit === "WHOLESALE" ? "WHOLESALE" : "RETAIL",
             },
             ...t.cart,
           ],
@@ -765,9 +849,9 @@ export default function Till({
     [updateActive, settings.defaultPriceMode, flashMessage],
   );
 
-  /** Switch one item between retail and wholesale. Joins an existing line of the same kind. */
+  /** Switch one item between unit, wholesale and pack. Joins an existing line of the same kind. */
   const setLineMode = useCallback(
-    (key: string, mode: PriceMode) => {
+    (key: string, mode: SellUnit) => {
       updateActive((t) => {
         const line = t.cart.find((l) => l.key === key);
         if (!line) return t;
@@ -789,7 +873,9 @@ export default function Till({
         return {
           ...t,
           cart: t.cart.map((l) =>
-            l.key === key ? { ...l, key: newKey, priceMode: mode } : l,
+            l.key === key
+              ? { ...l, key: newKey, sellUnit: mode, priceMode: mode === "WHOLESALE" ? "WHOLESALE" : "RETAIL" }
+              : l,
           ),
         };
       });
@@ -863,6 +949,17 @@ export default function Till({
     [focusScan],
   );
 
+  // Every held customer reachable: the tab strip scrolls the chosen one into
+  // view, has arrows when it overflows, and "All customers" lists them all.
+  const tabStripRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    // By position, not id: ticket ids are made fresh on each load, so an id in
+    // the page's HTML would not match the browser's copy.
+    const i = tickets.findIndex((t) => t.id === activeId);
+    const el = tabStripRef.current?.children[i] as HTMLElement | undefined;
+    el?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  }, [activeId, tickets]);
+
   /** Close a customer: after their sale, or because they walked away. */
   const closeTicket = useCallback(
     (id: string) => {
@@ -924,7 +1021,7 @@ export default function Till({
   }, [search, byBarcode, bySku, filtered, addToCart, flashMessage, department, allProducts]);
 
   const pickProduct = useCallback(
-    (product: StoredProduct, mode?: PriceMode) => {
+    (product: StoredProduct, mode?: SellUnit | PriceMode) => {
       addToCart(product, mode);
       focusScan();
     },
@@ -938,11 +1035,9 @@ export default function Till({
       soldAt: sale.soldAt,
       cashierName: cashier.name,
       items: resolved.map((r) => ({
-        name:
-          r.priceType === "WHOLESALE"
-            ? `${r.line.product.name} (wholesale)`
-            : r.line.product.name,
-        unit: r.line.product.unit,
+        name: r.line.product.name,
+        // "10 wholesale (6 pcs)", "2 pack (12 pcs)", "3 pcs".
+        unit: sellUnitLabel(r.sellUnit, r.size, r.line.product.unit || "pcs"),
         quantity: r.line.quantity,
         unitPriceKobo: r.unitPriceKobo,
         lineTotalKobo: r.lineTotalKobo,
@@ -982,11 +1077,13 @@ export default function Till({
         // Each line carries its own mode below; this sale-level one is only a
         // summary for reports (wholesale if every item was wholesale).
         priceMode: allWholesale ? "WHOLESALE" : "RETAIL",
-        lines: resolved.map(({ line: l }) => ({
+        lines: resolved.map(({ line: l, sellUnit }) => ({
           productId: l.product.id,
+          // How many lots or packs; the server turns these into units.
           quantity: l.quantity,
           discountKobo: l.discountKobo,
           priceMode: l.priceMode,
+          sellUnit,
         })),
         orderDiscountKobo,
         payments: pay.payments,
@@ -998,11 +1095,17 @@ export default function Till({
       setSubmitting(true);
       setPayError(null);
       try {
-        const res = await fetch("/api/pos/sales", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body,
-        });
+        // No internet, or it failed moments ago? Don't make the customer wait
+        // for it: save the sale on this computer straight away (the catch
+        // below). Otherwise give the server 8 seconds. The sale has a fixed
+        // localId, so if the server did get it, sending it again later can't
+        // record it twice.
+        if (netRecentlyFailed()) throw new Error("offline");
+        const res = await fetchWithTimeout(
+          "/api/pos/sales",
+          { method: "POST", headers: { "content-type": "application/json" }, body },
+          8000,
+        );
         const data = await res.json().catch(() => null);
         if (!res.ok) {
           setPayError(
@@ -1030,9 +1133,13 @@ export default function Till({
         // move stock locally so the next customer sees the right figure, and give
         // the cashier a receipt marked offline. The queue flushes when back online.
         await enqueueSale(db, localId, body);
-        const localStock = cart.map((l) => ({
-          p: l.product.id,
-          q: round3((stock.get(l.product.id) ?? 0) - l.quantity),
+        // Units, summed per product: 10 wholesale lots of 6 is 60 off the shelf.
+        const leaving = new Map<string, number>();
+        for (const r of resolved)
+          leaving.set(r.line.product.id, round3((leaving.get(r.line.product.id) ?? 0) + r.units));
+        const localStock = [...leaving].map(([p, units]) => ({
+          p,
+          q: round3((stock.get(p) ?? 0) - units),
         }));
         await applyStockDeltas(db, localStock);
         setStock((prev) => {
@@ -1069,7 +1176,6 @@ export default function Till({
       }
     },
     [
-      cart,
       resolved,
       priceMode,
       orderDiscountKobo,
@@ -1259,8 +1365,21 @@ export default function Till({
         )}
 
         {/* ── Customers being served ──────────────────────────────────────────── */}
-        <div className="flex shrink-0 items-center gap-2 border-b border-hairline bg-surface px-3 py-2 sm:px-4">
-          <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="relative flex shrink-0 items-center gap-2 border-b border-hairline bg-surface px-3 py-2 sm:px-4">
+          {tickets.length > 3 ? (
+            <button
+              type="button"
+              onClick={() => tabStripRef.current?.scrollBy({ left: -240, behavior: "smooth" })}
+              className="btn btn-ghost btn-sm shrink-0 px-1.5"
+              aria-label="Scroll customers left"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden />
+            </button>
+          ) : null}
+          <div
+            ref={tabStripRef}
+            className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
             {tickets.map((t) => {
               const isActive = t.id === active.id;
               const count = round3(t.cart.reduce((n, l) => n + l.quantity, 0));
@@ -1302,6 +1421,29 @@ export default function Till({
               );
             })}
           </div>
+          {tickets.length > 3 ? (
+            <button
+              type="button"
+              onClick={() => tabStripRef.current?.scrollBy({ left: 240, behavior: "smooth" })}
+              className="btn btn-ghost btn-sm shrink-0 px-1.5"
+              aria-label="Scroll customers right"
+            >
+              <ChevronRight className="h-4 w-4" aria-hidden />
+            </button>
+          ) : null}
+          {tickets.length > 1 ? (
+            <button
+              type="button"
+              onClick={() => setShowAllTickets((v) => !v)}
+              aria-expanded={showAllTickets}
+              className="btn btn-outline btn-sm shrink-0"
+              title="See every customer you're holding (F3)"
+            >
+              <Users className="h-4 w-4" aria-hidden />
+              <span className="tabular-nums">{tickets.length}</span>
+              <span className="hidden lg:inline">customers</span>
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={newCustomer}
@@ -1315,6 +1457,19 @@ export default function Till({
             </kbd>
           </button>
         </div>
+
+        {showAllTickets ? (
+          <AllCustomersPanel
+            tickets={tickets}
+            activeId={active.id}
+            productsById={productsById}
+            onPick={(id) => {
+              switchTo(id);
+              setShowAllTickets(false);
+            }}
+            onClose={() => setShowAllTickets(false)}
+          />
+        ) : null}
 
         {/* ── Body ────────────────────────────────────────────────────────────── */}
         <div className="flex min-h-0 flex-1">
@@ -1431,6 +1586,7 @@ export default function Till({
               <Shortcut k="Scan" label="adds the item" />
               <Shortcut k="Enter" label="adds the only match" />
               <Shortcut k="F2" label="next customer" />
+              <Shortcut k="F3" label="all customers" />
               <Shortcut k="F8" label="charge" />
               <Shortcut k="Esc" label="close" />
               <span className="ml-auto">
@@ -1583,9 +1739,9 @@ export default function Till({
           </div>
           <div className="mt-2 flex items-center justify-between gap-2">
             <p className="text-[11px] leading-snug text-ink-500">
-              Each item can be <strong className="text-ink-700">Retail</strong>{" "}
-              or <strong className="text-brand-800">Wholesale</strong>. Tap to
-              switch.
+              Sell by the <strong className="text-ink-700">Unit</strong>,{" "}
+              <strong className="text-brand-800">Wholesale</strong> or{" "}
+              <strong className="text-good-700">Pack</strong>. Tap to switch.
             </p>
             {waiting > 0 && (
               <span className="rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-800">
@@ -1877,7 +2033,7 @@ function ProductTile({
   available: number;
   inCart: number;
   allowNegative: boolean;
-  onPick: (p: StoredProduct, mode?: PriceMode) => void;
+  onPick: (p: StoredProduct, mode?: SellUnit | PriceMode) => void;
 }) {
   const out = available <= 0 && !allowNegative;
   const low = !out && available <= 5;
@@ -1887,7 +2043,8 @@ function ProductTile({
         TILE_TINTS.length
     ];
   const unit = product.unit || "pcs";
-  const hasWholesale = product.wholesalePriceKobo > 0;
+  const lot = sellOption(product, "WHOLESALE");
+  const pack = sellOption(product, "PACK");
   const days = daysToExpiry(product.expiryDate);
 
   return (
@@ -1903,7 +2060,7 @@ function ProductTile({
       {/* Most of the tile adds one at RETAIL: a big, easy target. */}
       <button
         type="button"
-        onClick={() => onPick(product, "RETAIL")}
+        onClick={() => onPick(product, "UNIT")}
         disabled={out}
         className="flex flex-1 flex-col gap-2 rounded-2xl p-2.5 text-left active:scale-[0.98] disabled:cursor-not-allowed"
         aria-label={`Add ${product.name} at retail price`}
@@ -1947,18 +2104,35 @@ function ProductTile({
         </span>
       )}
 
-      {/* Wholesale: a small second target in the corner, only when the product has a price for it. */}
-      {hasWholesale ? (
-        <button
-          type="button"
-          onClick={() => onPick(product, "WHOLESALE")}
-          disabled={out}
-          className="absolute bottom-2 right-2 rounded-lg border border-brand-200 bg-brand-50 px-2 py-1 text-[11px] font-bold tabular-nums text-brand-800 transition hover:border-brand-500 hover:bg-brand-100 active:scale-95 disabled:cursor-not-allowed"
-          aria-label={`Add ${product.name} at wholesale price`}
-          title="Add at wholesale price"
-        >
-          W {formatNaira(product.wholesalePriceKobo)}
-        </button>
+      {/* Wholesale and pack: small second targets in the corner, only for the
+          ways this product is sold. Each tap adds one lot or pack. */}
+      {lot || pack ? (
+        <div className="absolute bottom-2 right-2 flex flex-col items-end gap-1">
+          {lot ? (
+            <button
+              type="button"
+              onClick={() => onPick(product, "WHOLESALE")}
+              disabled={out}
+              className="rounded-lg border border-brand-200 bg-brand-50 px-2 py-0.5 text-[11px] font-bold tabular-nums text-brand-800 transition hover:border-brand-500 hover:bg-brand-100 active:scale-95 disabled:cursor-not-allowed"
+              aria-label={`Add ${product.name} wholesale, ${lot.size} ${unit} for ${formatNaira(lot.priceKobo)}`}
+              title={`One wholesale = ${lot.size} ${unit}`}
+            >
+              W×{lot.size} {formatNaira(lot.priceKobo)}
+            </button>
+          ) : null}
+          {pack ? (
+            <button
+              type="button"
+              onClick={() => onPick(product, "PACK")}
+              disabled={out}
+              className="rounded-lg border border-good-200 bg-good-50 px-2 py-0.5 text-[11px] font-bold tabular-nums text-good-700 transition hover:border-good-500 hover:bg-good-100 active:scale-95 disabled:cursor-not-allowed"
+              aria-label={`Add ${product.name} by the pack, ${pack.size} ${unit} for ${formatNaira(pack.priceKobo)}`}
+              title={`One pack = ${pack.size} ${unit}`}
+            >
+              P×{pack.size} {formatNaira(pack.priceKobo)}
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -1980,13 +2154,12 @@ function CartRow({
   onDec: () => void;
   onSet: (q: number) => void;
   onRemove: () => void;
-  onMode: (m: PriceMode) => void;
+  onMode: (m: SellUnit) => void;
   onDone: () => void;
 }) {
-  const { line, unitPriceKobo, priceType, lineTotalKobo, over, available } =
-    resolved;
-  const hasWholesale = line.product.wholesalePriceKobo > 0;
-  const chosen: PriceMode = line.priceMode ?? "RETAIL";
+  const { line, lineTotalKobo, over, available, sellUnit, size, units } = resolved;
+  const options = sellOptions(line.product);
+  const chosen = sellUnit;
   // What the cashier is typing. Kept apart from the real quantity so clearing
   // the box to type a new number doesn't delete the item halfway through.
   const [draft, setDraft] = useState<string | null>(null);
@@ -2002,7 +2175,7 @@ function CartRow({
   return (
     <li
       className={`border-l-4 px-3.5 py-2 transition-colors duration-700 ${
-        chosen === "WHOLESALE" ? "border-l-brand-500" : "border-l-navy-600"
+        chosen === "WHOLESALE" ? "border-l-brand-500" : chosen === "PACK" ? "border-l-good-700" : "border-l-navy-600"
       } ${highlight ? "bg-navy-50" : over ? "bg-bad-50" : ""}`}
     >
       <div className="flex items-start gap-3">
@@ -2011,48 +2184,40 @@ function CartRow({
             {line.product.name}
           </p>
           <ExpiryTag expiryDate={line.product.expiryDate} />
-          {/* Retail or wholesale, for this item only. */}
-          <div className="mt-1 inline-flex rounded-md border border-hairline bg-canvas p-0.5 text-[10.5px] font-bold">
-            <button
-              type="button"
-              onClick={() => onMode("RETAIL")}
-              aria-pressed={chosen === "RETAIL"}
-              className={`rounded px-2 py-0.5 tabular-nums transition ${
-                chosen === "RETAIL"
-                  ? "bg-navy-700 text-white"
-                  : "text-ink-500 hover:text-ink-900"
-              }`}
-            >
-              Retail {formatNaira(line.product.sellingPriceKobo)}
-            </button>
-            <button
-              type="button"
-              onClick={() => hasWholesale && onMode("WHOLESALE")}
-              disabled={!hasWholesale}
-              aria-pressed={chosen === "WHOLESALE"}
-              title={
-                hasWholesale ? undefined : "This product has no wholesale price"
-              }
-              className={`rounded px-2 py-0.5 tabular-nums transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                chosen === "WHOLESALE"
-                  ? "bg-brand-700 text-white"
-                  : "text-ink-500 hover:text-ink-900"
-              }`}
-            >
-              Wholesale
-              {hasWholesale
-                ? ` ${formatNaira(line.product.wholesalePriceKobo)}`
-                : ""}
-            </button>
-          </div>
-          {(over || (priceType === "WHOLESALE" && chosen === "RETAIL")) && (
+          {/* Unit, wholesale or pack, for this item only. Only the ways
+              this product is sold are offered. */}
+          {options.length > 1 ? (
+            <div className="mt-1 inline-flex flex-wrap rounded-md border border-hairline bg-canvas p-0.5 text-[10.5px] font-bold">
+              {options.map((o) => (
+                <button
+                  key={o.sellUnit}
+                  type="button"
+                  onClick={() => onMode(o.sellUnit)}
+                  aria-pressed={chosen === o.sellUnit}
+                  className={`rounded px-2 py-0.5 tabular-nums transition ${
+                    chosen === o.sellUnit
+                      ? o.sellUnit === "UNIT"
+                        ? "bg-navy-700 text-white"
+                        : o.sellUnit === "WHOLESALE"
+                          ? "bg-brand-700 text-white"
+                          : "bg-good-700 text-white"
+                      : "text-ink-500 hover:text-ink-900"
+                  }`}
+                >
+                  {o.sellUnit === "UNIT" ? "Unit" : o.sellUnit === "WHOLESALE" ? `Wholesale ×${o.size}` : `Pack ×${o.size}`}{" "}
+                  {formatNaira(o.priceKobo)}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {(size > 1 || over) && (
             <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-500">
-              <span className="tabular-nums">
-                Charging {formatNaira(unitPriceKobo)} each
-              </span>
-              {priceType === "WHOLESALE" && chosen === "RETAIL" && (
-                <span className="rounded bg-brand-50 px-1.5 py-0.5 font-bold text-brand-800">
-                  Wholesale price (bought in bulk)
+              {size > 1 && (
+                <span className="tabular-nums">
+                  {fmtQty(line.quantity)} {sellUnit === "PACK" ? (line.quantity === 1 ? "pack" : "packs") : "wholesale"} × {size} ={" "}
+                  <span className="font-bold text-ink-800">
+                    {fmtQty(units)} {unit}
+                  </span>
                 </span>
               )}
               {over && (
@@ -2115,7 +2280,9 @@ function CartRow({
             <Plus className="h-4 w-4" aria-hidden />
           </button>
         </div>
-        <span className="text-xs text-ink-500">{unit}</span>
+        <span className="text-xs text-ink-500">
+          {sellUnit === "UNIT" ? unit : sellUnit === "PACK" ? "pack" : "wholesale"}
+        </span>
         <span className="ml-auto text-base font-bold tabular-nums text-ink-950">
           {formatNaira(lineTotalKobo)}
         </span>
@@ -2179,5 +2346,76 @@ function Shortcut({ k, label }: { k: string; label: string }) {
       </kbd>
       {label}
     </span>
+  );
+}
+
+
+/**
+ * Every customer being held, as a grid: name, items, roughly what they owe
+ * and how long they've been waiting. Tap one to serve them. Used when the
+ * queue is longer than the tab strip can show.
+ */
+function AllCustomersPanel({
+  tickets,
+  activeId,
+  productsById,
+  onPick,
+  onClose,
+}: {
+  tickets: Ticket[];
+  activeId: string;
+  productsById: Map<string, StoredProduct>;
+  onPick: (id: string) => void;
+  onClose: () => void;
+}) {
+  // When the list was opened: waiting times are read off this.
+  const [now] = useState(() => Date.now());
+  return (
+    <div className="shrink-0 border-b border-hairline bg-canvas px-3 py-3 sm:px-4">
+      <div className="mb-2 flex items-center justify-between">
+        <p className="text-sm font-bold text-ink-900">
+          {tickets.length} customers <span className="font-normal text-ink-500">· tap one to serve them</span>
+        </p>
+        <button type="button" onClick={onClose} className="btn btn-ghost btn-sm" aria-label="Close the list">
+          <X className="h-4 w-4" aria-hidden />
+        </button>
+      </div>
+      <div className="grid max-h-[40vh] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+        {tickets.map((t) => {
+          const isActive = t.id === activeId;
+          let items = 0;
+          let totalKobo = 0;
+          for (const l of t.cart) {
+            const product = productsById.get(l.product.id) ?? l.product;
+            const option = sellOption(product, toSellUnit(l.sellUnit)) ?? sellOption(product, "UNIT")!;
+            items += l.quantity;
+            totalKobo += Math.max(0, Math.round(option.priceKobo * l.quantity) - l.discountKobo);
+          }
+          const mins = Math.max(0, Math.floor((now - t.openedAt) / 60_000));
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => onPick(t.id)}
+              className={`rounded-xl border p-2.5 text-left transition ${
+                isActive
+                  ? "border-navy-700 bg-navy-700 text-white"
+                  : t.cart.length > 0
+                    ? "border-brand-300 bg-surface hover:border-brand-500"
+                    : "border-hairline bg-surface text-ink-600 hover:border-ink-300"
+              }`}
+            >
+              <p className="truncate text-sm font-bold">{t.label || "Customer"}</p>
+              <p className={`mt-0.5 text-xs tabular-nums ${isActive ? "text-white/80" : "text-ink-500"}`}>
+                {t.cart.length === 0 ? "Empty" : `${fmtQty(round3(items))} ${round3(items) === 1 ? "item" : "items"} · ${formatNaira(totalKobo)}`}
+              </p>
+              <p className={`text-[11px] ${isActive ? "text-white/70" : "text-ink-400"}`}>
+                {isActive ? "Serving now" : mins < 1 ? "Just now" : `Waiting ${mins} min`}
+              </p>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }

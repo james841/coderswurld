@@ -298,7 +298,10 @@ export function OfflineView() {
                             <td className="text-ink-600">{p.barcode ?? "-"}</td>
                             <td data-numeric className="tabular font-semibold">{formatNaira(p.sellingPriceKobo)}</td>
                             <td data-numeric className="tabular text-ink-600">
-                              {p.wholesalePriceKobo ? formatNaira(p.wholesalePriceKobo) : "-"}
+                              {p.wholesalePriceKobo ? `${formatNaira(p.wholesalePriceKobo)} / ${p.wholesaleMinQty || 1}` : "-"}
+                              {(p.packQty ?? 0) >= 2 && (p.packPriceKobo ?? 0) > 0 ? (
+                                <span className="block text-xs">pack {formatNaira(p.packPriceKobo ?? 0)} / {p.packQty}</span>
+                              ) : null}
                             </td>
                             <td data-numeric>
                               <span

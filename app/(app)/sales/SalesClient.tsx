@@ -3,8 +3,6 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  ChevronLeft,
-  ChevronRight,
   Search,
   ScanLine,
   Banknote,
@@ -50,10 +48,9 @@ export function SalesClient({
   canViewAll,
   canSell,
   timezone,
-  dateLabel,
-  prevDate,
-  nextDate,
-  isToday,
+  picker,
+  multiDay,
+  serverTotals,
   truncated,
   totalCount,
 }: {
@@ -61,10 +58,12 @@ export function SalesClient({
   canViewAll: boolean;
   canSell: boolean;
   timezone: string;
-  dateLabel: string;
-  prevDate: string;
-  nextDate: string | null;
-  isToday: boolean;
+  /** The period picker, drawn on the server. */
+  picker: React.ReactNode;
+  /** More than one day shown: put the date beside each time. */
+  multiDay: boolean;
+  /** The period's totals, counted on the server over every sale. */
+  serverTotals: { takingsKobo: number; creditKobo: number; grossKobo: number; salesCount: number };
   truncated: boolean;
   totalCount: number;
 }) {
@@ -73,6 +72,10 @@ export function SalesClient({
   const [cashier, setCashier] = useState<"all" | string>("all");
   const [hideVoided, setHideVoided] = useState(false);
 
+  const fmtDay = useMemo(
+    () => new Intl.DateTimeFormat("en-NG", { timeZone: timezone, day: "numeric", month: "short" }),
+    [timezone],
+  );
   const fmtTime = useMemo(
     () =>
       new Intl.DateTimeFormat("en-NG", {
@@ -87,21 +90,12 @@ export function SalesClient({
   // The day's figures are the day's figures — takings don't move when you filter
   // the view below. So the three tiles are read straight off the completed sales,
   // never off `filtered`.
+  // Counted on the server over the whole period, not just the rows loaded.
   const totals = useMemo(() => {
-    let takingsKobo = 0;
-    let creditKobo = 0;
-    let grossKobo = 0;
-    let salesCount = 0;
-    for (const s of initial) {
-      if (s.status !== "COMPLETED") continue;
-      takingsKobo += s.paidKobo;
-      creditKobo += s.balanceKobo;
-      grossKobo += s.totalKobo;
-      salesCount += 1;
-    }
+    const { takingsKobo, creditKobo, grossKobo, salesCount } = serverTotals;
     const avgKobo = salesCount > 0 ? Math.round(grossKobo / salesCount) : 0;
     return { takingsKobo, creditKobo, salesCount, avgKobo };
-  }, [initial]);
+  }, [serverTotals]);
 
   const voidedCount = useMemo(
     () => initial.reduce((n, s) => (s.status === "COMPLETED" ? n : n + 1), 0),
@@ -159,48 +153,8 @@ export function SalesClient({
 
   return (
     <div className="space-y-4">
-      {/* Which day, and the one bold action */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1 rounded-lg border border-ink-200 bg-surface p-1">
-          <Link
-            href={`/sales?date=${prevDate}`}
-            className="btn btn-icon btn-sm text-ink-600 hover:bg-ink-50"
-            aria-label="Previous day"
-          >
-            <ChevronLeft className="size-4" />
-          </Link>
-          <span className="min-w-[7.5rem] text-center text-sm font-semibold text-ink-900">
-            {dateLabel}
-          </span>
-          {nextDate ? (
-            <Link
-              href={`/sales?date=${nextDate}`}
-              className="btn btn-icon btn-sm text-ink-600 hover:bg-ink-50"
-              aria-label="Next day"
-            >
-              <ChevronRight className="size-4" />
-            </Link>
-          ) : (
-            <span aria-hidden className="btn btn-icon btn-sm cursor-not-allowed text-ink-300">
-              <ChevronRight className="size-4" />
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {!isToday && (
-            <Link href="/sales" className="btn btn-outline btn-sm">
-              Today
-            </Link>
-          )}
-          {canSell && (
-            <Link href="/pos" className="btn btn-primary">
-              <ScanLine className="size-4" />
-              Sell at till
-            </Link>
-          )}
-        </div>
-      </div>
+      {/* Which days, and the one bold action */}
+      <PeriodBar picker={picker} canSell={canSell} />
 
       {/* How the day went */}
       {hasAny && (
@@ -289,12 +243,10 @@ export function SalesClient({
 
       {/* The receipts */}
       {!hasAny ? (
-        isToday && canSell ? (
+        canSell && !multiDay ? (
           <EmptySales />
         ) : (
-          <p className="card card-pad text-center text-sm text-ink-500">
-            No sales on {dateLabel}.
-          </p>
+          <p className="card card-pad text-center text-sm text-ink-500">No sales in this period.</p>
         )
       ) : filtered.length === 0 ? (
         <p className="card card-pad text-center text-sm text-ink-500">
@@ -343,6 +295,7 @@ export function SalesClient({
                         )}
                       </td>
                       <td className="whitespace-nowrap text-ink-600">
+                        {multiDay ? `${fmtDay.format(new Date(s.soldAt))}, ` : ""}
                         {fmtTime.format(new Date(s.soldAt))}
                       </td>
                       {showCashierCol && (
@@ -396,6 +349,7 @@ export function SalesClient({
                         )}
                       </div>
                       <span className="mt-0.5 block text-xs text-ink-400">
+                        {multiDay ? `${fmtDay.format(new Date(s.soldAt))}, ` : ""}
                         {fmtTime.format(new Date(s.soldAt))}
                       </span>
                       {canViewAll && (
@@ -473,5 +427,21 @@ function FilterChip({
       {label}
       <span className="chip-count">{count}</span>
     </button>
+  );
+}
+
+function PeriodBar({ picker, canSell }: { picker: React.ReactNode; canSell: boolean }) {
+  return (
+    <div className="space-y-3">
+      {canSell && (
+        <div className="flex justify-end">
+          <Link href="/pos" className="btn btn-primary">
+            <ScanLine className="size-4" />
+            Sell at till
+          </Link>
+        </div>
+      )}
+      {picker}
+    </div>
   );
 }

@@ -141,13 +141,16 @@ export function StaggerItem({
   children,
   className,
   lift = false,
+  id,
 }: {
   children: React.ReactNode;
   className?: string;
   lift?: boolean;
+  id?: string;
 }) {
   return (
     <m.div
+      id={id}
       className={className}
       variants={staggerChild}
       whileHover={lift ? { y: -3, transition: { duration: 0.2, ease: EASE } } : undefined}

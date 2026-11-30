@@ -47,7 +47,7 @@ export function DirectPrintPanel({
 }) {
   const [status, setStatus] = useState<Status>({ state: "checking" });
   const [settings, setSettings] = useState<DirectPrintSettings>(() =>
-    typeof window === "undefined" ? { enabled: false, printer: null, host: null, openDrawer: false } : getDirectPrint(),
+    typeof window === "undefined" ? { enabled: false, printer: null, host: null, openDrawer: false, mode: "design" } : getDirectPrint(),
   );
   const [mode, setMode] = useState<"windows" | "network">(settings.host ? "network" : "windows");
   const [testing, setTesting] = useState(false);
@@ -106,7 +106,7 @@ export function DirectPrintPanel({
         <div className="min-w-0 flex-1">
           <h3 className="font-bold text-ink-950">Print straight to the printer (no print window)</h3>
           <p className="text-sm text-ink-600">
-            Faster and sharper: the receipt goes directly to your receipt printer using its own font. Needs the free
+            Faster: the receipt goes directly to your receipt printer, in the design you chose. Needs the free
             Coderswurld Print Helper on this computer.
           </p>
           {paper === "A4" ? (
@@ -226,6 +226,34 @@ export function DirectPrintPanel({
                 <span className="text-sm text-ink-800">Open the cash drawer with each receipt (drawer plugged into the printer)</span>
               </label>
             </div>
+
+            <fieldset className="space-y-1.5">
+              <legend className="mb-1 text-sm font-semibold text-ink-900">How should it look?</legend>
+              <label className="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="cw-print-mode"
+                  className="mt-0.5 size-4"
+                  checked={settings.mode !== "text"}
+                  onChange={() => save({ ...settings, mode: "design" })}
+                />
+                <span className="text-sm text-ink-800">
+                  <b>Exactly my receipt design</b> (recommended): your style, lettering, logo and bold total, as on screen
+                </span>
+              </label>
+              <label className="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="cw-print-mode"
+                  className="mt-0.5 size-4"
+                  checked={settings.mode === "text"}
+                  onChange={() => save({ ...settings, mode: "text" })}
+                />
+                <span className="text-sm text-ink-800">
+                  <b>Printer&apos;s own letters</b>: plainer, slightly faster, for old or slow printers
+                </span>
+              </label>
+            </fieldset>
 
             <button type="button" className="btn btn-primary" onClick={() => void testPrint()} disabled={testing || (mode === "network" ? !settings.host : !settings.printer)}>
               {testing ? <Loader2 className="size-4 animate-spin" /> : <Zap className="size-4" />}

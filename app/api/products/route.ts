@@ -106,6 +106,8 @@ export async function POST(request: Request) {
           sellingPriceKobo: parsed.sellingPrice,
           wholesalePriceKobo: parsed.wholesalePrice,
           wholesaleMinQty: parsed.wholesaleMinQty,
+          packQty: parsed.packQty,
+          packPriceKobo: parsed.packPrice,
           minStock: parsed.minStock,
           trackExpiry: parsed.trackExpiry,
           expiryDate: parsed.trackExpiry ? parsed.expiryDate : null,

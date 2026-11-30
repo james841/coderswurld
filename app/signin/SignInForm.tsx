@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { fetchWithTimeout } from "@/lib/net";
 import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
 
 /**
@@ -29,6 +30,8 @@ export function SignInForm({ next }: { next?: string }) {
   const [showPassword, setShowPassword] = useState(false);
   const [organizations, setOrganizations] = useState<OrgChoice[] | null>(null);
   const [organizationId, setOrganizationId] = useState<string>("");
+  /** No internet: offer the till saved on this computer instead of waiting. */
+  const [offline, setOffline] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -38,8 +41,17 @@ export function SignInForm({ next }: { next?: string }) {
     setBusy(true);
     setError(null);
 
+    // Signing in needs the server. With no internet, say so at once (or after
+    // 10 seconds on a dead line) instead of leaving the button spinning.
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setOffline(true);
+      setError("You're offline. Signing in needs the internet.");
+      setBusy(false);
+      return;
+    }
+
     try {
-      const response = await fetch("/api/auth/signin", {
+      const response = await fetchWithTimeout("/api/auth/signin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -47,7 +59,7 @@ export function SignInForm({ next }: { next?: string }) {
           password: form.get("password"),
           ...(organizationId ? { organizationId } : {}),
         }),
-      });
+      }, 10000);
       const body = await response.json();
 
       if (response.status === 409 && Array.isArray(body.organizations)) {
@@ -70,6 +82,7 @@ export function SignInForm({ next }: { next?: string }) {
       router.replace(destination);
       router.refresh();
     } catch {
+      setOffline(true);
       setError("We couldn't reach the server. Check your connection and try again.");
       setBusy(false);
     }
@@ -151,6 +164,12 @@ export function SignInForm({ next }: { next?: string }) {
           <AlertCircle className="mt-0.5 size-4 shrink-0" />
           <span>{error}</span>
         </p>
+      ) : null}
+
+      {offline ? (
+        <a href="/pos" className="btn btn-outline h-11 w-full rounded-full">
+          Open the till on this computer (works offline)
+        </a>
       ) : null}
 
       <button type="submit" disabled={busy} className="btn btn-navy btn-lg h-12 w-full rounded-full text-base shadow-[0_10px_24px_-10px_rgb(29_78_216/0.7)]">

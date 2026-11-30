@@ -1013,3 +1013,11 @@
   -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 12px 100%;
   mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 12px 100%;
 }
+
+/* A row you just came back to after editing: a short orange glow. */
+@keyframes row-flash {
+  from { background-color: color-mix(in oklab, var(--color-act-500, #f97316) 22%, transparent); }
+  to { background-color: transparent; }
+}
+.row-flash,
+.row-flash > td { animation: row-flash 2.2s var(--ease-out, ease-out); }

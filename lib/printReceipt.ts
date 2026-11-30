@@ -13,7 +13,7 @@
  *
  * Works with Chrome's --kiosk-printing (silent printing) like a normal print.
  */
-import { sheetToEscPos } from "./escpos";
+import { sheetToEscPos, sheetToEscPosImage } from "./escpos";
 import { getDirectPrint, sendToPrinter } from "./directPrint";
 
 /** A short message in the corner, for print results. Plain DOM: works on any page. */
@@ -47,7 +47,14 @@ export async function printReceipt(sheet: HTMLElement | null): Promise<void> {
   const direct = getDirectPrint();
   if (direct.enabled && sheet && !a4) {
     try {
-      const bytes = await sheetToEscPos(sheet, { openDrawer: direct.openDrawer });
+      // The design as a picture (default), or the printer's plain letters. If
+      // drawing the picture fails for any reason, fall back to letters.
+      const bytes =
+        direct.mode === "text"
+          ? await sheetToEscPos(sheet, { openDrawer: direct.openDrawer })
+          : await sheetToEscPosImage(sheet, { openDrawer: direct.openDrawer }).catch(() =>
+              sheetToEscPos(sheet, { openDrawer: direct.openDrawer }),
+            );
       await sendToPrinter(bytes, direct);
       notice("Sent to the printer", "good");
       return;

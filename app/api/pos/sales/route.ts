@@ -9,7 +9,8 @@ import { nextReceiptNumber } from "@/lib/sequence";
 import { applyMovement } from "@/lib/stock";
 import {
   computeTotals,
-  resolveUnitPrice,
+  sellOption,
+  type SellUnit,
   saleSubmitSchema,
   settle,
   type CatalogStock,
@@ -74,7 +75,6 @@ export async function POST(request: Request) {
     const settings = await prisma.orgSettings.findUnique({
       where: { organizationId: orgId },
       select: {
-        autoWholesale: true,
         allowNegativeStock: true,
         requireCustomerForCredit: true,
         vatEnabled: true,
@@ -82,7 +82,6 @@ export async function POST(request: Request) {
         vatInclusive: true,
       },
     });
-    const autoWholesale = settings?.autoWholesale ?? true;
     const allowNegativeStock = settings?.allowNegativeStock ?? false;
     const requireCustomerForCredit = settings?.requireCustomerForCredit ?? true;
 
@@ -99,6 +98,8 @@ export async function POST(request: Request) {
         sellingPriceKobo: true,
         wholesalePriceKobo: true,
         wholesaleMinQty: true,
+        packQty: true,
+        packPriceKobo: true,
         costPriceKobo: true,
         isActive: true,
         department: true,
@@ -133,35 +134,66 @@ export async function POST(request: Request) {
         );
       }
 
-      const resolved = resolveUnitPrice(product, line.quantity, line.priceMode ?? data.priceMode, autoWholesale);
+      // How it was sold. A new till says (UNIT, WHOLESALE lot or PACK) and
+      // counts those; an older till's line is single units, at the per-unit
+      // retail or wholesale price.
+      let sellUnit: SellUnit = "UNIT";
+      let sellSize = 1;
+      let sellPriceKobo: number;
+      let sellQty = line.quantity;
+      if (line.sellUnit) {
+        const option = sellOption(product, line.sellUnit);
+        if (!option) {
+          throw new AppError(
+            `${product.name} isn't sold by the ${line.sellUnit === "PACK" ? "pack" : "wholesale lot"} any more. Refresh the till.`,
+            { status: 422 },
+          );
+        }
+        sellUnit = option.sellUnit;
+        sellSize = option.size;
+        sellPriceKobo = option.priceKobo;
+      } else {
+        const lot = sellOption(product, "WHOLESALE");
+        const wholesale = (line.priceMode ?? data.priceMode) === "WHOLESALE" && lot !== null;
+        sellPriceKobo = wholesale ? Math.round(lot.priceKobo / lot.size) : product.sellingPriceKobo;
+        sellQty = line.quantity;
+        if (wholesale) sellUnit = "WHOLESALE";
+      }
 
-      let unitPriceKobo = resolved.unitPriceKobo;
-      if (
-        line.overrideUnitPriceKobo !== undefined &&
-        line.overrideUnitPriceKobo !== resolved.unitPriceKobo
-      ) {
-        // A typed-over price is honoured only with the permission — sending one
-        // without it is simply ignored, never an error the cashier can exploit.
+      if (line.overrideUnitPriceKobo !== undefined && line.overrideUnitPriceKobo !== sellPriceKobo) {
+        // A typed-over price is honoured only with the permission. Sending one
+        // without it is refused, never quietly charged.
         requirePermission(session.user, PERMISSIONS.POS_PRICE_OVERRIDE);
-        unitPriceKobo = line.overrideUnitPriceKobo;
+        sellPriceKobo = line.overrideUnitPriceKobo;
       }
 
       if (line.discountKobo > 0) discountRequested = true;
 
-      const gross = Math.round(unitPriceKobo * line.quantity);
+      // Stock moves in single units: 10 wholesale lots of 6 is 60 units.
+      const units = Math.round(sellQty * sellSize * 1000) / 1000;
+      const gross = Math.round(sellPriceKobo * sellQty);
       const lineTotalKobo = Math.max(0, gross - line.discountKobo);
-      const costKobo = Math.round(product.costPriceKobo * line.quantity);
+      const costKobo = Math.round(product.costPriceKobo * units);
+      const byLot = line.sellUnit !== undefined && sellUnit !== "UNIT";
 
       return {
         product,
-        quantity: line.quantity,
-        unitPriceKobo,
+        quantity: units,
+        // Per single unit, for reports. The money comes from the lot price.
+        unitPriceKobo: sellSize > 1 ? Math.round(sellPriceKobo / sellSize) : sellPriceKobo,
         unitCostKobo: product.costPriceKobo,
         discountKobo: line.discountKobo,
         lineTotalKobo,
         lineProfitKobo: lineTotalKobo - costKobo,
         costKobo,
-        priceType: resolved.priceType,
+        priceType: sellUnit === "UNIT" ? "RETAIL" : sellUnit,
+        sellUnit: byLot ? sellUnit : "UNIT",
+        sellQty: byLot ? sellQty : 0,
+        sellSize: byLot ? sellSize : 1,
+        sellPriceKobo: byLot ? sellPriceKobo : 0,
+        // For the totals: count and price of what was actually sold.
+        totalsPriceKobo: sellPriceKobo,
+        totalsQty: sellQty,
       };
     });
 
@@ -173,8 +205,8 @@ export async function POST(request: Request) {
     // ── Totals and settlement, by the shared maths ──────────────────────────
     const totals = computeTotals(
       lines.map((l) => ({
-        unitPriceKobo: l.unitPriceKobo,
-        quantity: l.quantity,
+        unitPriceKobo: l.totalsPriceKobo,
+        quantity: l.totalsQty,
         discountKobo: l.discountKobo,
       })),
       data.orderDiscountKobo,
@@ -295,6 +327,10 @@ export async function POST(request: Request) {
               lineTotalKobo: l.lineTotalKobo,
               lineProfitKobo: l.lineProfitKobo,
               priceType: l.priceType,
+              sellUnit: l.sellUnit,
+              sellQty: l.sellQty,
+              sellSize: l.sellSize,
+              sellPriceKobo: l.sellPriceKobo,
             })),
           },
         },
@@ -306,14 +342,23 @@ export async function POST(request: Request) {
       // comes back so the till can reconcile its own copy without a resync.
       const stock: CatalogStock[] = [];
       const expiredSold: { id: string; name: string; qty: number }[] = [];
+      // One movement per PRODUCT, not per line: the same product can be on
+      // several lines (units, wholesale lots, packs), and the ledger keeps one
+      // sale movement per product per sale.
+      const perProduct = new Map<string, (typeof lines)[number] & { units: number }>();
       for (const l of lines) {
+        const seen = perProduct.get(l.product.id);
+        if (seen) seen.units = Math.round((seen.units + l.quantity) * 1000) / 1000;
+        else perProduct.set(l.product.id, { ...l, units: l.quantity });
+      }
+      for (const l of perProduct.values()) {
         const balance = await applyMovement(
           tx,
           {
             organizationId: orgId,
             branchId: branch.id,
             productId: l.product.id,
-            quantity: -l.quantity,
+            quantity: -l.units,
             type: "SALE",
             unitCostKobo: l.unitCostKobo,
             referenceType: "SALE",

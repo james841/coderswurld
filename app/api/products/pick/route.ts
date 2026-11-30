@@ -27,7 +27,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const barcode = (url.searchParams.get("barcode") ?? "").trim();
     const q = (url.searchParams.get("q") ?? "").trim().slice(0, 80);
-    const select = { id: true, name: true, sku: true, barcode: true, unit: true, costPriceKobo: true } as const;
+    const select = { id: true, name: true, sku: true, barcode: true, unit: true, costPriceKobo: true, packQty: true, trackExpiry: true } as const;
 
     if (barcode) {
       const hit = await prisma.product.findFirst({

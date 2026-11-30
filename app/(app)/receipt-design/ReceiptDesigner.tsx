@@ -127,7 +127,13 @@ export function ReceiptDesigner({
       if (!res.ok) throw new Error(body.fields ? Object.values(body.fields)[0] : body.error || "Could not save. Try again.");
       setSaved(values);
       setLogoChanged(false);
-      setMessage({ ok: true, text: "Saved. Every till uses this from its next sale." });
+      setMessage({ ok: true, text: "Saved. Open tills switch to it within 2 minutes, or straight away when reopened." });
+      // Refresh this computer's saved copy of the till, so offline receipts match too.
+      try {
+        navigator.serviceWorker?.controller?.postMessage({ type: "WARM_TILL" });
+      } catch {
+        /* no service worker: nothing to refresh */
+      }
       router.refresh();
     } catch (e) {
       setMessage({ ok: false, text: e instanceof Error ? e.message : "Could not save." });

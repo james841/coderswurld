@@ -1,11 +1,13 @@
 import Link from "next/link";
+import { parsePeriod, periodLabel } from "@/lib/period";
+import { PeriodPicker } from "@/components/ui/PeriodPicker";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ChevronLeft, ChevronRight, Package, Receipt as ReceiptIcon } from "lucide-react";
+import { ArrowLeft, Package, Receipt as ReceiptIcon } from "lucide-react";
 
 import { requireTenant } from "@/lib/auth";
 import { PAYMENT_METHOD_LABELS, PERMISSIONS, type PaymentMethod } from "@/lib/constants";
 import { prisma } from "@/lib/db";
-import { dayRange, formatDate, isoDateInZone } from "@/lib/dates";
+import { dayRange, isoDateInZone } from "@/lib/dates";
 import { formatNaira } from "@/lib/money";
 import { hasPermission } from "@/lib/permissions";
 
@@ -39,13 +41,6 @@ function parseDayAnchor(date: string | null): Date {
   return new Date();
 }
 
-function addDays(key: string, delta: number): string {
-  const [y, m, d] = key.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  dt.setUTCDate(dt.getUTCDate() + delta);
-  return dt.toISOString().slice(0, 10);
-}
-
 function fmtQty(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, "");
 }
@@ -75,8 +70,11 @@ export default async function CashierSalesPage({
   const canSeeProfit = hasPermission(user, PERMISSIONS.REPORTS_PROFIT);
 
   const today = isoDateInZone(new Date(), org.timezone);
-  const dateKey = typeof query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(query.date) ? query.date : today;
-  const { start, end } = dayRange(parseDayAnchor(dateKey), org.timezone);
+  // One day, a month or any range: see lib/period.
+  const period = parsePeriod(query, today);
+  const { from, to, singleDay } = period;
+  const start = dayRange(parseDayAnchor(from), org.timezone).start;
+  const end = dayRange(parseDayAnchor(to), org.timezone).end;
 
   const saleWhere = {
     organizationId: org.id,
@@ -84,7 +82,8 @@ export default async function CashierSalesPage({
     soldAt: { gte: start, lt: end },
   };
 
-  const [products, sales] = await Promise.all([
+  const LIST_LIMIT = 300;
+  const [products, sales, sums, methods] = await Promise.all([
     // Products, added up across all of the day's completed sales. Grouped by
     // name and price type, so 10 Indomie at retail and 5 at wholesale show as
     // two lines: that is how the money was actually taken.
@@ -97,7 +96,7 @@ export default async function CashierSalesPage({
     prisma.sale.findMany({
       where: saleWhere,
       orderBy: { soldAt: "desc" },
-      take: 500,
+      take: LIST_LIMIT,
       select: {
         id: true,
         receiptNo: true,
@@ -113,26 +112,38 @@ export default async function CashierSalesPage({
         _count: { select: { items: true } },
       },
     }),
+    // Totals from the database, not from the list: a month can have far more
+    // sales than the list shows, and the totals must count every one.
+    prisma.sale.aggregate({
+      where: { ...saleWhere, status: "COMPLETED" },
+      _sum: { totalKobo: true, balanceKobo: true, profitKobo: true, taxKobo: true },
+      _count: { _all: true },
+    }),
+    prisma.sale.groupBy({
+      by: ["paymentMethod"],
+      where: { ...saleWhere, status: "COMPLETED" },
+      _sum: { paidKobo: true },
+    }),
   ]);
 
-  const done = sales.filter((s) => s.status === "COMPLETED");
-  const totalKobo = done.reduce((n, s) => n + s.totalKobo, 0);
-  const owingKobo = done.reduce((n, s) => n + s.balanceKobo, 0);
-  const profitKobo = done.reduce((n, s) => n + s.profitKobo, 0);
+  const doneCount = sums._count._all;
+  const totalKobo = sums._sum.totalKobo ?? 0;
+  const owingKobo = sums._sum.balanceKobo ?? 0;
+  const profitKobo = sums._sum.profitKobo ?? 0;
   const productsKobo = products.reduce((n, p) => n + (p._sum.lineTotalKobo ?? 0), 0);
   // Sale totals include VAT (when added on top) and whole-order discounts,
   // which no single product carries. Shown under the table so the figures add up.
   const adjustKobo = totalKobo - productsKobo;
-  const vatKobo = done.reduce((n, s) => n + s.taxKobo, 0);
+  const vatKobo = sums._sum.taxKobo ?? 0;
   const itemsSold = products.reduce((n, p) => n + (p._sum.quantity ?? 0), 0);
 
   // Cash, transfer, POS… so the owner can count the drawer against "Cash".
   const byMethod = new Map<string, number>();
-  for (const s of done) byMethod.set(s.paymentMethod, (byMethod.get(s.paymentMethod) ?? 0) + s.paidKobo);
+  for (const m of methods) if ((m._sum.paidKobo ?? 0) > 0) byMethod.set(m.paymentMethod, m._sum.paidKobo ?? 0);
 
   const time = new Intl.DateTimeFormat("en-NG", { timeZone: org.timezone, hour: "numeric", minute: "2-digit" });
-  const dayLabel = dateKey === today ? "Today" : formatDate(start, org.timezone);
   const base = `/sales/cashier/${cashier.id}`;
+  const dayLabel = periodLabel(period);
 
   return (
     <>
@@ -149,33 +160,14 @@ export default async function CashierSalesPage({
         subtitle={`What ${cashier.name.split(" ")[0]} sold · ${dayLabel}${cashier.isActive ? "" : " · deactivated"}`}
       />
 
-      {/* Day picker */}
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Link href={`${base}?date=${addDays(dateKey, -1)}`} className="btn btn-outline btn-sm" aria-label="Previous day">
-          <ChevronLeft className="size-4" />
-        </Link>
-        <form action={base} className="flex items-center gap-2">
-          <input type="date" name="date" defaultValue={dateKey} max={today} className="input h-9 w-auto" />
-          <button type="submit" className="btn btn-outline btn-sm">
-            Show
-          </button>
-        </form>
-        {dateKey < today ? (
-          <Link href={`${base}?date=${addDays(dateKey, 1)}`} className="btn btn-outline btn-sm" aria-label="Next day">
-            <ChevronRight className="size-4" />
-          </Link>
-        ) : null}
-        {dateKey !== today ? (
-          <Link href={base} className="btn btn-ghost btn-sm">
-            Today
-          </Link>
-        ) : null}
+      <div className="mb-4">
+        <PeriodPicker base={base} period={period} />
       </div>
 
       {/* Totals */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Total sold" value={formatNaira(totalKobo)} strong />
-        <Stat label="Sales" value={String(done.length)} />
+        <Stat label="Sales" value={String(doneCount)} />
         <Stat label="Items sold" value={fmtQty(itemsSold)} />
         {canSeeProfit ? (
           <Stat label="Profit" value={formatNaira(profitKobo)} />
@@ -208,7 +200,7 @@ export default async function CashierSalesPage({
           <h2 className="text-base font-bold text-ink-950">Products sold</h2>
         </div>
         {products.length === 0 ? (
-          <p className="p-6 text-center text-sm text-ink-500">No sales on this day.</p>
+          <p className="p-6 text-center text-sm text-ink-500">No sales in this period.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table">
@@ -226,8 +218,8 @@ export default async function CashierSalesPage({
                   <tr key={`${p.productName}-${p.priceType}-${p.unit}`}>
                     <td className="font-medium text-ink-900">{p.productName}</td>
                     <td>
-                      <span className={`badge ${p.priceType === "WHOLESALE" ? "badge-warn" : "badge-neutral"}`}>
-                        {p.priceType === "WHOLESALE" ? "Wholesale" : "Retail"}
+                      <span className={`badge ${p.priceType === "WHOLESALE" || p.priceType === "PACK" ? "badge-warn" : "badge-neutral"}`}>
+                        {p.priceType === "WHOLESALE" ? "Wholesale" : p.priceType === "PACK" ? "Pack" : "Retail"}
                       </span>
                     </td>
                     <td data-numeric className="text-right">
@@ -289,10 +281,13 @@ export default async function CashierSalesPage({
         <div className="flex items-center gap-2 border-b border-hairline p-4">
           <ReceiptIcon className="size-4 text-navy-600" />
           <h2 className="text-base font-bold text-ink-950">Each sale</h2>
-          <span className="text-sm text-ink-500">· click one to see its receipt</span>
+          <span className="text-sm text-ink-500">
+            · click one to see its receipt
+            {sales.length >= LIST_LIMIT ? ` · showing the latest ${LIST_LIMIT}` : ""}
+          </span>
         </div>
         {sales.length === 0 ? (
-          <p className="p-6 text-center text-sm text-ink-500">No sales on this day.</p>
+          <p className="p-6 text-center text-sm text-ink-500">No sales in this period.</p>
         ) : (
           <ul className="divide-y divide-hairline">
             {sales.map((s) => (
@@ -303,7 +298,9 @@ export default async function CashierSalesPage({
                     s.status === "COMPLETED" ? "" : "opacity-60"
                   }`}
                 >
-                  <span className="w-20 shrink-0 text-sm tabular text-ink-500">{time.format(s.soldAt)}</span>
+                  <span className={`${singleDay ? "w-20" : "w-36"} shrink-0 text-sm tabular text-ink-500`}>
+                    {singleDay ? time.format(s.soldAt) : `${formatDayShortSafe(s.soldAt, org.timezone)}, ${time.format(s.soldAt)}`}
+                  </span>
                   <span className="font-mono text-sm font-semibold text-ink-900">{s.receiptNo}</span>
                   <span className="text-sm text-ink-500">
                     {s._count.items} {s._count.items === 1 ? "product" : "products"} ·{" "}
@@ -331,4 +328,8 @@ function Stat({ label, value, strong = false }: { label: string; value: string; 
       <p className={`tabular mt-1 text-2xl font-bold ${strong ? "text-white" : "text-ink-950"}`}>{value}</p>
     </div>
   );
+}
+
+function formatDayShortSafe(d: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-NG", { day: "numeric", month: "short", timeZone }).format(d);
 }

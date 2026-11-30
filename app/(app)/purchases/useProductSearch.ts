@@ -9,6 +9,9 @@ export interface PickProduct {
   barcode: string | null;
   unit: string;
   costPriceKobo: number;
+  /** Units in one pack, 0 = none. Missing from older lookups. */
+  packQty?: number;
+  trackExpiry?: boolean;
 }
 
 /**

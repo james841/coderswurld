@@ -21,12 +21,16 @@ import type { ProductQuery } from "@/lib/productInput";
  * back-office list, at human speed.
  */
 
+// Every sort ends with id as a tie-breaker. Without it, products that tie
+// (added in the same instant by an Excel import, same price, same name) come
+// back in a different order on each request, so moving between pages could
+// skip some products and show others twice.
 const SORT_MAP = {
-  name: [{ name: "asc" }],
-  recent: [{ createdAt: "desc" }],
-  price: [{ sellingPriceKobo: "desc" }],
-  stock: [{ name: "asc" }],
-  expiry: [{ expiryDate: "asc" }],
+  name: [{ name: "asc" }, { id: "asc" }],
+  recent: [{ createdAt: "desc" }, { id: "desc" }],
+  price: [{ sellingPriceKobo: "desc" }, { id: "asc" }],
+  stock: [{ name: "asc" }, { id: "asc" }],
+  expiry: [{ expiryDate: "asc" }, { id: "asc" }],
 } as const;
 
 /** A row as the list renders it. Dates stay as `Date`; the JSON edge serialises them. */
@@ -38,6 +42,9 @@ export interface ProductListItem {
   unit: string;
   sellingPriceKobo: number;
   wholesalePriceKobo: number;
+  wholesaleMinQty: number;
+  packQty: number;
+  packPriceKobo: number;
   /** Present only when the caller holds PRODUCTS_COST_VIEW. */
   costPriceKobo?: number;
   minStock: number;
@@ -133,6 +140,9 @@ export async function listProducts(args: {
         sellingPriceKobo: true,
         costPriceKobo: true,
         wholesalePriceKobo: true,
+        wholesaleMinQty: true,
+        packQty: true,
+        packPriceKobo: true,
         minStock: true,
         trackExpiry: true,
         expiryDate: true,

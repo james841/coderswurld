@@ -7,6 +7,7 @@ import { LayoutGrid, List, Pencil, Trash2 } from "lucide-react";
 
 import { Stagger, StaggerItem } from "@/components/motion";
 import { Sheet } from "@/components/ui/Sheet";
+import { rememberListUrl, takeEditedProduct } from "@/lib/productListReturn";
 import { formatNaira, marginPercent } from "@/lib/money";
 import { useBarcodeScanner } from "./useBarcodeScanner";
 
@@ -39,6 +40,9 @@ export interface ProductRow {
   unit: string;
   sellingPriceKobo: number;
   wholesalePriceKobo: number;
+  wholesaleMinQty?: number;
+  packQty?: number;
+  packPriceKobo?: number;
   costPriceKobo?: number;
   minStock: number;
   trackExpiry: boolean;
@@ -219,6 +223,24 @@ export function ProductsTable({
     includeInactive,
   });
 
+  // On arrival: note this list address (for the edit page's way back) and, if
+  // we came back from editing a product, scroll to it and flash it briefly.
+  useEffect(() => {
+    rememberListUrl(window.location.pathname + window.location.search);
+    // A moment later: the page's own scroll-to-top on arrival would undo it.
+    // The note is read inside the timer so a cancelled first run can't lose it.
+    const start = window.setTimeout(() => {
+      const id = takeEditedProduct();
+      if (!id) return;
+      const el = document.getElementById(`product-${id}`);
+      if (!el) return;
+      el.scrollIntoView({ block: "center" });
+      el.classList.add("row-flash");
+      window.setTimeout(() => el.classList.remove("row-flash"), 2200);
+    }, 250);
+    return () => window.clearTimeout(start);
+  }, []);
+
   useEffect(() => {
     if (shownKey.current === key) return;
     shownKey.current = key;
@@ -235,6 +257,12 @@ export function ProductsTable({
     if (sort !== "recent") params.set("sort", sort);
     if (page > 1) params.set("page", String(page));
     if (includeInactive) params.set("includeInactive", "true");
+
+    // Keep the address bar in step with the list, so editing a product and
+    // coming back (or pressing Back, or refreshing) lands on this same page.
+    const listUrl = params.size > 0 ? `/products?${params.toString()}` : "/products";
+    window.history.replaceState(window.history.state, "", listUrl);
+    rememberListUrl(listUrl);
 
     fetch(`/api/products?${params.toString()}`, { signal: controller.signal })
       .then(async (res) => {
@@ -268,10 +296,14 @@ export function ProductsTable({
   }, [key, tick]);
 
   // Debounce the search box so typing a six-letter name is one request, not six.
+  // Only a real change of search text goes back to page 1: this also runs once
+  // when the list opens, and must not undo the page you came back to.
   useEffect(() => {
     const id = setTimeout(() => {
-      setDebouncedQ(search);
-      setPage(1);
+      setDebouncedQ((prev) => {
+        if (prev !== search) setPage(1);
+        return search;
+      });
     }, 300);
     return () => clearTimeout(id);
   }, [search]);
@@ -768,7 +800,11 @@ export function ProductsTable({
                 const busy = busyId === row.id;
 
                 return (
-                  <tr key={row.id} className={busy ? "opacity-50" : undefined}>
+                  <tr
+                    key={row.id}
+                    id={`product-${row.id}`}
+                    className={`scroll-mt-24 ${busy ? "opacity-50" : ""}`}
+                  >
                     <td>
                       <input
                         type="checkbox"
@@ -813,7 +849,12 @@ export function ProductsTable({
                       </div>
                       {row.wholesalePriceKobo > 0 && (
                         <div className="tabular text-xs text-ink-400">
-                          {formatNaira(row.wholesalePriceKobo)} wholesale
+                          {formatNaira(row.wholesalePriceKobo)} / wholesale of {row.wholesaleMinQty ?? 1}
+                        </div>
+                      )}
+                      {(row.packQty ?? 0) >= 2 && (row.packPriceKobo ?? 0) > 0 && (
+                        <div className="tabular text-xs text-ink-400">
+                          {formatNaira(row.packPriceKobo ?? 0)} / pack of {row.packQty}
                         </div>
                       )}
                     </td>
@@ -1066,6 +1107,7 @@ function ProductGrid({
         return (
           <StaggerItem
             key={row.id}
+            id={`product-${row.id}`}
             lift
             className={`flex flex-col overflow-hidden rounded-2xl border bg-surface shadow-[var(--shadow-card)] ${
               row.isActive ? "border-hairline" : "border-hairline opacity-60"

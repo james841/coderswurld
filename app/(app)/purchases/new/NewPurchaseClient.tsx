@@ -61,8 +61,17 @@ interface LineDraft {
   name: string;
   sku: string;
   unit: string;
+  /** Pieces, or packs when byPack. */
   qty: string;
-  unitCost: string; // naira, as typed
+  /** Cost price of ONE piece, or of one pack when byPack (naira, as typed). */
+  unitCost: string;
+  /** Units in one pack (0 = product has no pack). */
+  packQty: number;
+  /** Received in packs ("3 cartons of 12") rather than pieces. */
+  byPack: boolean;
+  /** The cost price on file, to show next to the box. */
+  lastCostKobo: number;
+  trackExpiry: boolean;
   batchNo: string;
   expiryDate: string; // yyyy-mm-dd
   showBatch: boolean;
@@ -118,6 +127,10 @@ export function NewPurchaseClient({
           unit: p.unit,
           qty: String(n),
           unitCost: p.costPriceKobo > 0 ? String(p.costPriceKobo / 100) : "",
+          packQty: p.packQty ?? 0,
+          byPack: false,
+          lastCostKobo: p.costPriceKobo,
+          trackExpiry: Boolean(p.trackExpiry),
           batchNo: "",
           expiryDate: "",
           showBatch: false,
@@ -175,6 +188,10 @@ export function NewPurchaseClient({
           unit: p.unit,
           qty: "1",
           unitCost: p.costPriceKobo > 0 ? String(p.costPriceKobo / 100) : "",
+          packQty: p.packQty ?? 0,
+          byPack: false,
+          lastCostKobo: p.costPriceKobo,
+          trackExpiry: Boolean(p.trackExpiry),
           batchNo: "",
           expiryDate: "",
           showBatch: false,
@@ -271,10 +288,13 @@ export function NewPurchaseClient({
       amountPaidKobo: payKobo,
       paymentMethod: payMethod,
       paymentReference: payReference.trim() || undefined,
+      // Packs become pieces here: 3 packs of 12 at ₦5,400 a pack is 36 pieces
+      // at ₦450 each. Stock and cost are always kept per piece.
       lines: lines.map((l) => ({
         productId: l.productId,
-        quantity: qty(l.qty),
-        unitCostKobo: kobo(l.unitCost),
+        quantity: l.byPack && l.packQty >= 2 ? qty(l.qty) * l.packQty : qty(l.qty),
+        unitCostKobo:
+          l.byPack && l.packQty >= 2 ? Math.round(kobo(l.unitCost) / l.packQty) : kobo(l.unitCost),
         batchNo: l.batchNo.trim() || undefined,
         expiryDate: l.expiryDate || undefined,
       })),
@@ -699,9 +719,37 @@ function LineRow({
         </button>
       </div>
 
-      <div className="mt-2 flex flex-wrap items-end gap-3">
-        <label className="w-24">
-          <span className="mb-1 block text-xs text-ink-500">Quantity</span>
+      {/* Bought by the pack? Count packs and enter the pack's cost; the
+          pieces and the cost of each piece are worked out underneath. */}
+      {line.packQty >= 2 ? (
+        <div className="mt-2 inline-flex rounded-lg border border-hairline bg-canvas p-0.5 text-xs font-semibold">
+          {[false, true].map((pack) => (
+            <button
+              key={String(pack)}
+              type="button"
+              aria-pressed={line.byPack === pack}
+              onClick={() => {
+                if (line.byPack === pack) return;
+                // Keep the same cost: ₦450 a piece is ₦5,400 a pack of 12.
+                const c = kobo(line.unitCost);
+                const next = c > 0 ? (pack ? c * line.packQty : Math.round(c / line.packQty)) : 0;
+                onChange({ byPack: pack, unitCost: next > 0 ? String(next / 100) : line.unitCost });
+              }}
+              className={`rounded-md px-2.5 py-1 transition ${
+                line.byPack === pack ? "bg-navy-700 text-white" : "text-ink-500 hover:text-ink-900"
+              }`}
+            >
+              {pack ? `In packs of ${line.packQty}` : `In ${line.unit || "pieces"}`}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <div className="mt-2 grid grid-cols-2 items-end gap-3 sm:grid-cols-[8rem_11rem_11rem_1fr]">
+        <label>
+          <span className="mb-1 block text-xs font-semibold text-ink-700">
+            {line.byPack ? "Packs" : `Pieces (${line.unit || "pcs"})`}
+          </span>
           <input
             className="input h-10"
             value={line.qty}
@@ -712,10 +760,10 @@ function LineRow({
           />
         </label>
 
-        <span className="pb-2.5 text-ink-300">×</span>
-
-        <label className="w-36">
-          <span className="mb-1 block text-xs text-ink-500">Unit cost</span>
+        <label>
+          <span className="mb-1 block text-xs font-semibold text-ink-700">
+            {line.byPack ? "Cost price (one pack)" : "Cost price (each)"}
+          </span>
           <MoneyInput
             value={line.unitCost}
             onChange={(v) => onChange({ unitCost: v })}
@@ -723,7 +771,19 @@ function LineRow({
           />
         </label>
 
-        <div className="ml-auto pb-1 text-right">
+        <label>
+          <span className="mb-1 block text-xs font-semibold text-ink-700">
+            Expiry date{line.trackExpiry ? "" : " (if any)"}
+          </span>
+          <input
+            type="date"
+            className="input h-10"
+            value={line.expiryDate}
+            onChange={(e) => onChange({ expiryDate: e.target.value })}
+          />
+        </label>
+
+        <div className="pb-1 text-right">
           <span className="block text-xs text-ink-500">Line total</span>
           <span className="tabular text-sm font-semibold text-ink-900">
             {formatNaira(lineTotalKobo)}
@@ -731,35 +791,38 @@ function LineRow({
         </div>
       </div>
 
+      <p className="mt-1.5 text-xs text-ink-500">
+        {line.byPack && line.packQty >= 2 && qty(line.qty) > 0 ? (
+          <>
+            {fmtNum(qty(line.qty))} packs × {line.packQty} ={" "}
+            <strong className="text-ink-800">
+              {fmtNum(qty(line.qty) * line.packQty)} {line.unit || "pcs"}
+            </strong>
+            {kobo(line.unitCost) > 0 ? ` at ${formatNaira(Math.round(kobo(line.unitCost) / line.packQty))} each` : ""}
+            {". "}
+          </>
+        ) : null}
+        {line.lastCostKobo > 0 ? `Cost on file: ${formatNaira(line.lastCostKobo)} each.` : "No cost price on file yet."}
+      </p>
+
       {line.showBatch ? (
-        <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
-          <label>
-            <span className="mb-1 block text-xs text-ink-500">Batch no.</span>
-            <input
-              className="input h-10"
-              value={line.batchNo}
-              onChange={(e) => onChange({ batchNo: e.target.value })}
-              maxLength={60}
-              autoComplete="off"
-            />
-          </label>
-          <label>
-            <span className="mb-1 block text-xs text-ink-500">Expiry date</span>
-            <input
-              type="date"
-              className="input h-10"
-              value={line.expiryDate}
-              onChange={(e) => onChange({ expiryDate: e.target.value })}
-            />
-          </label>
-        </div>
+        <label className="mt-2.5 block max-w-xs">
+          <span className="mb-1 block text-xs text-ink-500">Batch no.</span>
+          <input
+            className="input h-10"
+            value={line.batchNo}
+            onChange={(e) => onChange({ batchNo: e.target.value })}
+            maxLength={60}
+            autoComplete="off"
+          />
+        </label>
       ) : (
         <button
           type="button"
           onClick={() => onChange({ showBatch: true })}
-          className="mt-2 text-xs font-semibold text-ink-500 underline-offset-2 hover:text-ink-800 hover:underline"
+          className="mt-1 text-xs font-semibold text-ink-500 underline-offset-2 hover:text-ink-800 hover:underline"
         >
-          + Add batch / expiry
+          + Add batch no.
         </button>
       )}
     </li>
@@ -843,6 +906,10 @@ function kobo(raw: string): number {
 }
 
 /** Quantity text → positive number, or 0. */
+function fmtNum(n: number): string {
+  return n.toLocaleString("en-NG", { maximumFractionDigits: 3 });
+}
+
 function qty(raw: string): number {
   const n = Number(String(raw).replace(/,/g, "").trim());
   return Number.isFinite(n) && n > 0 ? n : 0;
