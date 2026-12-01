@@ -888,40 +888,6 @@ export default function Till({
     [updateActive, settings.defaultPriceMode, flashMessage],
   );
 
-  /** Switch one item between unit, wholesale and pack. Joins an existing line of the same kind. */
-  const setLineMode = useCallback(
-    (key: string, mode: SellUnit) => {
-      updateActive((t) => {
-        const line = t.cart.find((l) => l.key === key);
-        if (!line) return t;
-        const newKey = lineKey(line.product.id, mode);
-        if (newKey === key) return t;
-        const twin = t.cart.find((l) => l.key === newKey);
-        if (twin) {
-          return {
-            ...t,
-            cart: t.cart
-              .filter((l) => l.key !== key)
-              .map((l) =>
-                l.key === newKey
-                  ? { ...l, quantity: round3(l.quantity + line.quantity) }
-                  : l,
-              ),
-          };
-        }
-        return {
-          ...t,
-          cart: t.cart.map((l) =>
-            l.key === key
-              ? { ...l, key: newKey, sellUnit: mode, priceMode: mode === "WHOLESALE" ? "WHOLESALE" : "RETAIL" }
-              : l,
-          ),
-        };
-      });
-      setLastKey(lineKey(key.split(":")[0], mode));
-    },
-    [updateActive],
-  );
 
   const setQty = useCallback(
     (key: string, qty: number) => {
@@ -1778,9 +1744,8 @@ export default function Till({
           </div>
           <div className="mt-2 flex items-center justify-between gap-2">
             <p className="text-[11px] leading-snug text-ink-500">
-              Sell by the <strong className="text-ink-700">Unit</strong>,{" "}
-              <strong className="text-brand-800">Wholesale</strong>, <strong className="text-good-700">Pack</strong>, Roll
-              or Carton. Tap to switch.
+              Tap a product for one piece, or its <strong className="text-brand-800">wholesale</strong>,{" "}
+              <strong className="text-good-700">pack</strong>, roll or carton box underneath.
             </p>
             {waiting > 0 && (
               <span className="rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-800">
@@ -1843,7 +1808,6 @@ export default function Till({
                   onDec={() => setQty(r.line.key, r.line.quantity - 1)}
                   onSet={(q) => setQty(r.line.key, q)}
                   onRemove={() => removeLine(r.line.key)}
-                  onMode={(m) => setLineMode(r.line.key, m)}
                   onDone={focusScan}
                 />
               ))}
@@ -2196,7 +2160,6 @@ function CartRow({
   onDec,
   onSet,
   onRemove,
-  onMode,
   onDone,
 }: {
   resolved: ResolvedLine;
@@ -2205,12 +2168,14 @@ function CartRow({
   onDec: () => void;
   onSet: (q: number) => void;
   onRemove: () => void;
-  onMode: (m: SellUnit) => void;
   onDone: () => void;
 }) {
-  const { line, lineTotalKobo, over, available, sellUnit, size, units } = resolved;
-  const options = sellOptions(line.product);
+  // How it's sold (unit, wholesale, pack, roll, carton) is chosen on the
+  // product card. The cart line only says what it is, plainly: no switches
+  // here to tap by mistake.
+  const { line, lineTotalKobo, over, available, sellUnit, size, units, unitPriceKobo } = resolved;
   const chosen = sellUnit;
+  const bulk = sellUnit !== "UNIT";
   // What the cashier is typing. Kept apart from the real quantity so clearing
   // the box to type a new number doesn't delete the item halfway through.
   const [draft, setDraft] = useState<string | null>(null);
@@ -2235,60 +2200,46 @@ function CartRow({
             {line.product.name}
           </p>
           <ExpiryTag expiryDate={line.product.expiryDate} />
-          {/* Unit, wholesale or pack, for this item only. Only the ways
-              this product is sold are offered. */}
-          {options.length > 1 ? (
-            <div className="mt-1 inline-flex flex-wrap rounded-md border border-hairline bg-canvas p-0.5 text-[10.5px] font-bold">
-              {options.map((o) => (
-                <button
-                  key={o.sellUnit}
-                  type="button"
-                  onClick={() => onMode(o.sellUnit)}
-                  aria-pressed={chosen === o.sellUnit}
-                  className={`rounded px-2 py-0.5 tabular-nums transition ${
-                    chosen === o.sellUnit ? UNIT_TONE[o.sellUnit].on : "text-ink-500 hover:text-ink-900"
-                  }`}
-                >
-                  {sellUnitTitle(o.sellUnit)}
-                  {o.size > 1 ? ` ×${o.size}` : ""} {formatNaira(o.priceKobo)}
-                </button>
-              ))}
-            </div>
-          ) : null}
-          {(size > 1 || over) && (
-            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-500">
-              {size > 1 && (
-                <span className="tabular-nums">
-                  {fmtQty(line.quantity)} {sellUnitName(sellUnit, line.quantity)} × {size} ={" "}
-                  <span className="font-bold text-ink-800">
-                    {fmtQty(units)} {unit}
-                  </span>
-                </span>
-              )}
-              {over && (
-                <span className="font-bold text-bad-700">
-                  Only {fmtQty(available)} {unit} in stock
-                </span>
-              )}
+          {/* What this line is, in one line: "CARTON · 24 pcs · ₦6,500 each carton". */}
+          <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-600">
+            {bulk ? (
+              <span
+                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-black uppercase tracking-wide ${UNIT_TONE[sellUnit].on}`}
+              >
+                {sellUnitTitle(sellUnit)} of {size}
+              </span>
+            ) : null}
+            <span className="tabular-nums">
+              {formatNaira(unitPriceKobo)} each{bulk ? ` ${sellUnitName(sellUnit)}` : ""}
+            </span>
+            {bulk ? (
+              <span className="tabular-nums">
+                · <span className="font-bold text-ink-900">{fmtQty(units)} {unit}</span> in all
+              </span>
+            ) : null}
+          </p>
+          {over ? (
+            <p className="mt-0.5 text-xs font-bold text-bad-700">
+              Only {fmtQty(available)} {unit} in stock
             </p>
-          )}
+          ) : null}
         </div>
         <button
           type="button"
           onClick={onRemove}
-          className="-mr-1 rounded-md p-1 text-ink-300 transition hover:bg-bad-50 hover:text-bad-700"
+          className="-mr-1.5 -mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg text-ink-400 transition hover:bg-bad-50 hover:text-bad-700"
           aria-label={`Remove ${line.product.name}`}
         >
-          <Trash2 className="h-4 w-4" aria-hidden />
+          <Trash2 className="h-[18px] w-[18px]" aria-hidden />
         </button>
       </div>
 
-      <div className="mt-1.5 flex items-center justify-between gap-3">
-        <div className="flex items-center rounded-lg border border-hairline bg-canvas p-0.5">
+      <div className="mt-2 flex items-center justify-between gap-3">
+        <div className="flex items-center rounded-xl border border-hairline bg-canvas p-1">
           <button
             type="button"
             onClick={onDec}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-ink-700 transition hover:bg-surface active:scale-95"
+            className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface text-ink-800 shadow-sm transition hover:bg-ink-50 active:scale-95"
             aria-label={`One less ${line.product.name}`}
           >
             <Minus className="h-4 w-4" aria-hidden />
@@ -2313,22 +2264,22 @@ function CartRow({
                 (e.target as HTMLInputElement).blur();
               }
             }}
-            className="h-8 w-12 bg-transparent text-center text-[15px] font-bold tabular-nums text-ink-950 outline-none"
+            className="h-10 w-14 bg-transparent text-center text-lg font-extrabold tabular-nums text-ink-950 outline-none"
             aria-label={`Quantity of ${line.product.name}`}
           />
           <button
             type="button"
             onClick={onInc}
-            className="flex h-8 w-8 items-center justify-center rounded-md text-ink-700 transition hover:bg-surface active:scale-95"
+            className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface text-ink-800 shadow-sm transition hover:bg-ink-50 active:scale-95"
             aria-label={`One more ${line.product.name}`}
           >
             <Plus className="h-4 w-4" aria-hidden />
           </button>
         </div>
-        <span className="text-xs text-ink-500">
+        <span className="text-sm font-semibold text-ink-500">
           {sellUnit === "UNIT" ? unit : sellUnitName(sellUnit, line.quantity)}
         </span>
-        <span className="ml-auto text-base font-bold tabular-nums text-ink-950">
+        <span className="ml-auto text-lg font-extrabold tabular-nums text-ink-950">
           {formatNaira(lineTotalKobo)}
         </span>
       </div>
