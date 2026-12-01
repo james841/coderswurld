@@ -147,32 +147,41 @@ function toSellUnit(mode: SellUnit | PriceMode | undefined): SellUnit {
   return "UNIT";
 }
 
+/** Short names for the card rail, so four fit side by side: "W/SALE 6", "CTN 24". */
+const UNIT_SHORT: Record<SellUnit, string> = { UNIT: "Unit", WHOLESALE: "W/sale", PACK: "Pack", ROLL: "Roll", CARTON: "Ctn" };
+
 /** Colours per way of selling, so a glance tells a carton line from a unit line. */
-const UNIT_TONE: Record<SellUnit, { chip: string; on: string; bar: string }> = {
-  UNIT: { chip: "", on: "bg-navy-700 text-white", bar: "border-l-navy-600" },
+const UNIT_TONE: Record<SellUnit, { chip: string; on: string; bar: string; cell: string; dot: string }> = {
+  UNIT: { chip: "", on: "bg-navy-700 text-white", bar: "border-l-navy-600", cell: "", dot: "bg-navy-600" },
   WHOLESALE: {
     chip: "border-brand-200 bg-brand-50 text-brand-800 hover:border-brand-500 hover:bg-brand-100",
     on: "bg-brand-700 text-white",
     bar: "border-l-brand-500",
+    cell: "bg-brand-50/60 hover:bg-brand-100",
+    dot: "bg-brand-500",
   },
   PACK: {
     chip: "border-good-200 bg-good-50 text-good-700 hover:border-good-500 hover:bg-good-100",
     on: "bg-good-700 text-white",
     bar: "border-l-good-700",
+    cell: "bg-good-50/60 hover:bg-good-100",
+    dot: "bg-good-700",
   },
   ROLL: {
     chip: "border-navy-200 bg-navy-50 text-navy-700 hover:border-navy-500 hover:bg-navy-100",
     on: "bg-navy-500 text-white",
     bar: "border-l-navy-300",
+    cell: "bg-navy-50/60 hover:bg-navy-100",
+    dot: "bg-navy-500",
   },
   CARTON: {
     chip: "border-ink-300 bg-ink-50 text-ink-800 hover:border-ink-500 hover:bg-ink-100",
     on: "bg-ink-800 text-white",
     bar: "border-l-ink-700",
+    cell: "bg-ink-50 hover:bg-ink-100",
+    dot: "bg-ink-700",
   },
 };
-/** One letter for the small tile buttons: W×6, P×12, R×10, C×24. */
-const UNIT_LETTER: Record<SellUnit, string> = { UNIT: "", WHOLESALE: "W", PACK: "P", ROLL: "R", CARTON: "C" };
 
 /**
  * One customer being served. A cashier can have several open at once: while
@@ -2131,36 +2140,50 @@ function ProductTile({
             </p>
           </div>
         </div>
-        <p className="mt-auto text-lg font-extrabold leading-none tabular-nums text-ink-950">
-          {formatNaira(product.sellingPriceKobo)}
+        <p className="flex items-baseline gap-1 leading-none">
+          <span className="text-lg font-extrabold tabular-nums text-ink-950">{formatNaira(product.sellingPriceKobo)}</span>
+          <span className="text-[11px] font-medium text-ink-400">/ {unit}</span>
         </p>
       </button>
 
-      {inCart > 0 && (
-        <span className="pointer-events-none absolute -right-1.5 -top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-navy-700 px-1.5 text-[11px] font-bold tabular-nums text-white shadow ring-2 ring-surface">
-          {fmtQty(inCart)}
-        </span>
-      )}
-
-      {/* Wholesale, pack, roll, carton: small second targets in the corner,
-          only for the ways this product is sold. Each tap adds one. */}
+      {/* Wholesale, pack, roll, carton: a rail along the bottom of the card,
+          one cell per way this product is sold. It never covers the name or
+          the price, and each cell is a full-size target: tap it to add one. */}
       {bulk.length > 0 ? (
-        <div className="absolute bottom-2 right-2 flex max-w-[60%] flex-col items-end gap-1">
+        <div
+          className={`mt-auto grid gap-px overflow-hidden rounded-b-2xl border-t border-hairline bg-hairline ${
+            // Four sit as a tidy 2 × 2; up to three share one row.
+            bulk.length === 1 ? "grid-cols-1" : bulk.length === 3 ? "grid-cols-3" : "grid-cols-2"
+          }`}
+        >
           {bulk.map((o) => (
             <button
               key={o.sellUnit}
               type="button"
               onClick={() => onPick(product, o.sellUnit)}
               disabled={out}
-              className={`rounded-lg border px-2 py-0.5 text-[11px] font-bold tabular-nums transition active:scale-95 disabled:cursor-not-allowed ${UNIT_TONE[o.sellUnit].chip}`}
+              className={`flex min-w-0 flex-col items-center px-1 py-1.5 text-center transition active:scale-[0.96] disabled:cursor-not-allowed ${UNIT_TONE[o.sellUnit].cell}`}
               aria-label={`Add ${product.name} by the ${sellUnitName(o.sellUnit)}, ${o.size} ${unit} for ${formatNaira(o.priceKobo)}`}
-              title={`One ${sellUnitName(o.sellUnit)} = ${o.size} ${unit}`}
+              title={`One ${sellUnitName(o.sellUnit)} = ${o.size} ${unit} (${formatNaira(Math.round(o.priceKobo / o.size))} each)`}
             >
-              {UNIT_LETTER[o.sellUnit]}×{o.size} {formatNaira(o.priceKobo)}
+              <span className="flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wide text-ink-500">
+                <span className={`size-1.5 shrink-0 rounded-full ${UNIT_TONE[o.sellUnit].dot}`} aria-hidden />
+                {UNIT_SHORT[o.sellUnit]}
+                <span className="tabular-nums text-ink-700">{o.size}</span>
+              </span>
+              <span className="text-[12.5px] font-extrabold leading-tight tabular-nums text-ink-950">
+                {formatNaira(o.priceKobo)}
+              </span>
             </button>
           ))}
         </div>
       ) : null}
+
+      {inCart > 0 && (
+        <span className="pointer-events-none absolute -right-1.5 -top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-navy-700 px-1.5 text-[11px] font-bold tabular-nums text-white shadow ring-2 ring-surface">
+          {fmtQty(inCart)}
+        </span>
+      )}
 
     </div>
   );

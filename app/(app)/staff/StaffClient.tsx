@@ -204,7 +204,7 @@ export function StaffClient({
   return (
     <div className="space-y-4">
       {/* Seats: how much room is left on the plan. */}
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
         {SEAT_LABELS.map(({ kind, label }) => {
           const seat = seats[kind];
           const unlimited = seat.limit === UNLIMITED;

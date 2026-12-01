@@ -100,7 +100,7 @@ function PrinterCard({
   const sheetRef = useRef<HTMLDivElement>(null);
   return (
     <section className="card overflow-hidden rounded-3xl">
-      <header className="flex items-start gap-3 border-b border-hairline p-5">
+      <header className="flex flex-wrap items-start gap-3 border-b border-hairline p-5">
         <span className="texture-waves grid size-11 shrink-0 place-items-center rounded-2xl bg-navy-700 text-white">
           <Printer className="size-5" />
         </span>
@@ -116,7 +116,7 @@ function PrinterCard({
         <button
           type="button"
           onClick={() => void printReceipt(sheetRef.current?.querySelector(".receipt-sheet") as HTMLElement | null)}
-          className="btn btn-primary"
+          className="btn btn-primary w-full sm:w-auto"
         >
           <Printer className="size-4" />
           Print test receipt
@@ -211,7 +211,7 @@ function ScannerCard({ canLookUpProducts }: { canLookUpProducts: boolean }) {
 
   return (
     <section className="card overflow-hidden rounded-3xl">
-      <header className="flex items-start gap-3 border-b border-hairline p-5">
+      <header className="flex flex-wrap items-start gap-3 border-b border-hairline p-5">
         <span className="texture-waves grid size-11 shrink-0 place-items-center rounded-2xl bg-brand-700 text-white">
           <ScanLine className="size-5" />
         </span>

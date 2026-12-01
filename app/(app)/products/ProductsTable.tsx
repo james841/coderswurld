@@ -511,8 +511,8 @@ export function ProductsTable({
     <div className="space-y-3">
       {/* Toolbar */}
       <div className="card card-pad">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[16rem] flex-1">
+        <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
+          <div className="relative col-span-2 min-w-0 sm:min-w-[16rem] sm:flex-1">
             <input
               type="search"
               className="input"
@@ -525,7 +525,7 @@ export function ProductsTable({
 
           {departments && !departments.locked ? (
             <select
-              className="select w-auto"
+              className="select w-full min-w-0 sm:w-auto"
               value={department}
               onChange={(e) => {
                 setDepartment(e.target.value);
@@ -540,7 +540,7 @@ export function ProductsTable({
           ) : null}
 
           <select
-            className="select w-auto"
+            className="select w-full min-w-0 sm:w-auto"
             value={categoryId}
             onChange={(e) => {
               setCategoryId(e.target.value);
@@ -557,7 +557,7 @@ export function ProductsTable({
           </select>
 
           <select
-            className="select w-auto"
+            className="select w-full min-w-0 sm:w-auto"
             value={supplierId}
             onChange={(e) => {
               setSupplierId(e.target.value);
@@ -574,7 +574,7 @@ export function ProductsTable({
           </select>
 
           <select
-            className="select w-auto"
+            className="select w-full min-w-0 sm:w-auto"
             value={sort}
             onChange={(e) => {
               setSort(e.target.value as SortKey);
@@ -589,7 +589,7 @@ export function ProductsTable({
             <option value="expiry">Expiry soonest</option>
           </select>
 
-          <label className="ml-auto flex cursor-pointer items-center gap-2 text-sm text-ink-600">
+          <label className="col-span-2 flex cursor-pointer items-center gap-2 text-sm text-ink-600 sm:ml-auto">
             <input
               type="checkbox"
               className="size-4 accent-brand-700"

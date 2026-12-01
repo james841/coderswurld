@@ -130,7 +130,7 @@ export default async function ReorderPage({
         </div>
       ) : (
         <>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1">
             <Stat label="Products to reorder" value={String(rows.length)} />
             <Stat label="Already out of stock" value={String(outCount)} tone={outCount ? "text-sell-700" : undefined} />
             <Stat label="Estimated cost" value={formatNaira(total)} />
