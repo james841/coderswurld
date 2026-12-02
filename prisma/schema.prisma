@@ -488,6 +488,8 @@ model Product {
   /// Units in one carton (a carton of 24). 0 = no carton.
   cartonQty          Int @default(0)
   cartonPriceKobo    Int @default(0)
+  /// The shop's own selling units: [{ "id": "k3x9", "name": "Bag", "qty": 20, "priceKobo": 50000 }]
+  extraUnits         Json @default("[]")
   /// When a selling price last changed. Shown as "new price" for 7 days.
   priceChangedAt     DateTime?
 
@@ -672,6 +674,11 @@ model Sale {
   status String  @default("COMPLETED") // COMPLETED | VOIDED | REFUNDED | PARTIAL_REFUND
   note   String?
   voidedReason String?
+  /// When the receipt was returned (VOIDED), and by whom. Name kept as text so
+  /// the record still reads right if the account is later removed.
+  voidedAt     DateTime?
+  voidedById   String?
+  voidedByName String?
 
   /// Wall-clock time of the sale on the till — may predate createdAt when the
   /// sale was made offline and synced later. All reporting uses soldAt.
@@ -746,6 +753,8 @@ model SaleItem {
   sellSize       Int    @default(1)
   /// Price of one lot or pack at the time of sale.
   sellPriceKobo  Int    @default(0)
+  /// The selling unit's own name when it is one the shop made ("Bag", "Crate").
+  sellName       String?
 
   @@index([saleId])
   @@index([organizationId, productId])

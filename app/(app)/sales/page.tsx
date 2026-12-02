@@ -54,7 +54,9 @@ export default async function SalesPage({
   const end = dayRange(anchorOf(period.to), org.timezone).end;
 
   // Own sales only, unless the user may see the whole floor.
-  const scope = canViewAll ? {} : { cashierId: user.id };
+  // A cashier's own list leaves out receipts a manager returned: those goods
+  // went back on the shelf and the sale no longer counts.
+  const scope = canViewAll ? {} : { cashierId: user.id, status: "COMPLETED" };
   const where = {
     organizationId: org.id,
     soldAt: { gte: start, lt: end },

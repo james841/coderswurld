@@ -54,6 +54,8 @@ export interface CatalogProduct {
   rollPriceKobo?: number;
   cartonQty?: number;
   cartonPriceKobo?: number;
+  /** The shop's own units (Bag, Crate...). Missing on older till copies. */
+  extraUnits?: ExtraUnit[];
   /** When a selling price last changed (ISO). Shown as "new price" for 7 days. */
   priceChangedAt?: string | null;
   imageThumb: string | null;
@@ -101,6 +103,8 @@ export interface SyncResponse {
   stockDone: boolean;
   /** On the first page of a big download: how many products are coming. */
   total: number | null;
+  /** Receipts returned by a manager lately: the till hides them from My sales. */
+  returned?: { localId: string; at: string | null; by: string | null }[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -144,8 +148,49 @@ export function resolveUnitPrice(
  * units at the pack price. Buying 10 wholesale of a product whose wholesale
  * starts from 6 is one line, "10 wholesale", taking 60 units from stock.
  */
-export type SellUnit = "UNIT" | "WHOLESALE" | "PACK" | "ROLL" | "CARTON";
-export const SELL_UNITS: readonly SellUnit[] = ["UNIT", "WHOLESALE", "PACK", "ROLL", "CARTON"];
+export type BuiltinSellUnit = "UNIT" | "WHOLESALE" | "PACK" | "ROLL" | "CARTON";
+/** A built-in way of selling, or one the shop named itself ("X:<id>", e.g. a Bag). */
+export type SellUnit = BuiltinSellUnit | `X:${string}`;
+export const SELL_UNITS: readonly BuiltinSellUnit[] = ["UNIT", "WHOLESALE", "PACK", "ROLL", "CARTON"];
+
+/** Accepts the built-in codes and "X:<id>" for a shop's own unit. */
+export const SELL_UNIT_PATTERN = /^(UNIT|WHOLESALE|PACK|ROLL|CARTON|X:[A-Za-z0-9]{1,16})$/;
+export function isSellUnit(v: unknown): v is SellUnit {
+  return typeof v === "string" && SELL_UNIT_PATTERN.test(v);
+}
+
+/**
+ * A selling unit the shop made itself: a Bag of 20 sachets, a Crate of 24
+ * bottles, a Dozen. Kept on the product as a short list.
+ */
+export interface ExtraUnit {
+  /** Short id, stable across edits, so held baskets and receipts still match. */
+  id: string;
+  name: string;
+  /** Pieces in one. At least 2. */
+  qty: number;
+  /** Price of one. */
+  priceKobo: number;
+}
+export const MAX_EXTRA_UNITS = 8;
+
+/** Read a product's own units safely, whatever was stored. */
+export function extraUnitsOf(product: { extraUnits?: unknown }): ExtraUnit[] {
+  const raw = product.extraUnits;
+  if (!Array.isArray(raw)) return [];
+  const out: ExtraUnit[] = [];
+  for (const u of raw) {
+    if (!u || typeof u !== "object") continue;
+    const r = u as Record<string, unknown>;
+    const id = typeof r.id === "string" ? r.id : "";
+    const name = typeof r.name === "string" ? r.name.trim() : "";
+    const qty = Math.round(Number(r.qty));
+    const priceKobo = Math.round(Number(r.priceKobo));
+    if (!/^[A-Za-z0-9]{1,16}$/.test(id) || !name || !(qty >= 2) || !(priceKobo > 0)) continue;
+    out.push({ id, name: name.slice(0, 30), qty, priceKobo });
+  }
+  return out.slice(0, MAX_EXTRA_UNITS);
+}
 
 /** Bulk ways of selling that work the same way: N units at one price. */
 export const BULK_UNITS = ["PACK", "ROLL", "CARTON"] as const;
@@ -153,6 +198,8 @@ export type BulkUnit = (typeof BULK_UNITS)[number];
 
 export interface SellOption {
   sellUnit: SellUnit;
+  /** What to call one: "pack", "carton", or the shop's own name ("Bag"). */
+  name: string;
   /** Units in one of these. */
   size: number;
   /** Price of one of these. */
@@ -169,6 +216,7 @@ type Sellable = {
   rollPriceKobo?: number | null;
   cartonQty?: number | null;
   cartonPriceKobo?: number | null;
+  extraUnits?: unknown;
 };
 
 /** The size and price fields of a pack, roll or carton. */
@@ -180,45 +228,71 @@ export function bulkFields(product: Sellable, unit: BulkUnit): { qty: number; pr
 
 /** The size and price of one UNIT, WHOLESALE lot, PACK, ROLL or CARTON. Null when the product isn't sold that way. */
 export function sellOption(product: Sellable, sellUnit: SellUnit): SellOption | null {
+  if (sellUnit.startsWith("X:")) {
+    const own = extraUnitsOf(product).find((u) => `X:${u.id}` === sellUnit);
+    if (!own) return null;
+    return { sellUnit, name: own.name, size: own.qty, priceKobo: own.priceKobo };
+  }
   if (sellUnit === "WHOLESALE") {
     if (!(product.wholesalePriceKobo > 0)) return null;
     // A till copy saved before wholesale became "a lot of N" has no packQty
     // field and an old per-unit wholesale price: don't sell wholesale from it
     // until the till has downloaded the catalogue again (it does so at once).
     if (product.packQty === undefined) return null;
-    return { sellUnit, size: Math.max(1, Math.round(product.wholesaleMinQty || 1)), priceKobo: product.wholesalePriceKobo };
+    return {
+      sellUnit,
+      name: "wholesale",
+      size: Math.max(1, Math.round(product.wholesaleMinQty || 1)),
+      priceKobo: product.wholesalePriceKobo,
+    };
   }
   if (sellUnit === "PACK" || sellUnit === "ROLL" || sellUnit === "CARTON") {
     const { qty, priceKobo } = bulkFields(product, sellUnit);
     const size = Math.round(qty);
     if (!(size >= 2) || !(priceKobo > 0)) return null;
-    return { sellUnit, size, priceKobo };
+    return { sellUnit, name: sellUnitName(sellUnit), size, priceKobo };
   }
-  return { sellUnit: "UNIT", size: 1, priceKobo: product.sellingPriceKobo };
+  return { sellUnit: "UNIT", name: "unit", size: 1, priceKobo: product.sellingPriceKobo };
 }
 
 /** Every way this product can be sold, unit first. */
 export function sellOptions(product: Sellable): SellOption[] {
-  return SELL_UNITS.map((u) => sellOption(product, u)).filter((o): o is SellOption => o !== null);
+  const units: SellUnit[] = [...SELL_UNITS, ...extraUnitsOf(product).map((u) => `X:${u.id}` as SellUnit)];
+  return units.map((u) => sellOption(product, u)).filter((o): o is SellOption => o !== null);
 }
 
-/** "pack" / "packs", "carton" / "cartons", "wholesale". */
-export function sellUnitName(sellUnit: SellUnit | string, count = 1): string {
-  const base =
-    sellUnit === "PACK" ? "pack" : sellUnit === "ROLL" ? "roll" : sellUnit === "CARTON" ? "carton" : sellUnit === "WHOLESALE" ? "wholesale" : "";
+/**
+ * "pack" / "packs", "carton" / "cartons", "wholesale", or the shop's own name
+ * ("bag" / "bags"). Pass `own` for a shop-made unit.
+ */
+export function sellUnitName(sellUnit: SellUnit | string, count = 1, own?: string | null): string {
+  const base = own
+    ? own.trim().toLowerCase()
+    : sellUnit === "PACK"
+      ? "pack"
+      : sellUnit === "ROLL"
+        ? "roll"
+        : sellUnit === "CARTON"
+          ? "carton"
+          : sellUnit === "WHOLESALE"
+            ? "wholesale"
+            : "";
   if (!base) return "";
-  return base === "wholesale" || count === 1 ? base : `${base}s`;
+  if (base === "wholesale" || count === 1 || /s$/.test(base)) return base;
+  return /(ch|sh|x)$/.test(base) ? `${base}es` : `${base}s`;
 }
 
-/** Short button name: "Unit", "Wholesale", "Pack", "Roll", "Carton". */
-export function sellUnitTitle(sellUnit: SellUnit | string): string {
+/** Short button name: "Unit", "Wholesale", "Pack", "Carton", "Bag". */
+export function sellUnitTitle(sellUnit: SellUnit | string, own?: string | null): string {
+  if (own) return own.trim();
   return sellUnit === "UNIT" ? "Unit" : sellUnitName(sellUnit).replace(/^./, (c) => c.toUpperCase());
 }
 
-/** "wholesale (6 pcs)" / "carton (24 pcs)" / "pcs". */
-export function sellUnitLabel(sellUnit: SellUnit | string, size: number, unit: string): string {
-  if (sellUnit === "UNIT" || !sellUnitName(sellUnit)) return unit;
-  return `${sellUnitName(sellUnit)}${size > 0 ? ` (${size} ${unit})` : ""}`;
+/** "wholesale (6 pcs)" / "carton (24 pcs)" / "bag (20 pcs)" / "pcs". */
+export function sellUnitLabel(sellUnit: SellUnit | string, size: number, unit: string, own?: string | null): string {
+  const name = sellUnitName(sellUnit, 1, own);
+  if (sellUnit === "UNIT" || !name) return unit;
+  return `${name}${size > 0 ? ` (${size} ${unit})` : ""}`;
 }
 
 export interface TotalsLine {
@@ -375,7 +449,7 @@ export const saleLineSchema = z.object({
    * wholesale lots) and the override price is per lot or pack. Missing on sales
    * from older tills, where quantity is single units.
    */
-  sellUnit: z.enum(["UNIT", "WHOLESALE", "PACK", "ROLL", "CARTON"]).optional(),
+  sellUnit: z.string().regex(SELL_UNIT_PATTERN, "Unknown way of selling").optional(),
 });
 
 export const salePaymentSchema = z.object({

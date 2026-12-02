@@ -1,3 +1,4 @@
+import { extraUnitsOf } from "@/lib/pos";
 import { NextResponse } from "next/server";
 
 import { AppError, handle } from "@/lib/api";
@@ -123,6 +124,7 @@ export async function GET(request: Request) {
         rollPriceKobo: true,
         cartonQty: true,
         cartonPriceKobo: true,
+        extraUnits: true,
         priceChangedAt: true,
         imageThumb: true,
         trackExpiry: true,
@@ -155,6 +157,7 @@ export async function GET(request: Request) {
       rollPriceKobo: p.rollPriceKobo,
       cartonQty: p.cartonQty,
       cartonPriceKobo: p.cartonPriceKobo,
+      extraUnits: extraUnitsOf(p),
       priceChangedAt: p.priceChangedAt ? p.priceChangedAt.toISOString() : null,
       imageThumb: p.imageThumb,
       trackExpiry: p.trackExpiry,
@@ -231,7 +234,29 @@ export async function GET(request: Request) {
       }
     }
 
+    // Receipts a manager returned since the last sync (or in the last 3 days on
+    // a full download), so this till drops them from the cashier's sales list.
+    const returnedRows =
+      !after && !stockAfter
+        ? await prisma.sale.findMany({
+            where: {
+              organizationId: orgId,
+              branchId,
+              status: "VOIDED",
+              localId: { not: null },
+              voidedAt: { gt: stockSince && !stockFull ? stockSince : new Date(Date.now() - 3 * 86_400_000) },
+            },
+            select: { localId: true, voidedAt: true, voidedByName: true },
+            take: 500,
+          })
+        : [];
+
     const response: SyncResponse = {
+      returned: returnedRows.map((r) => ({
+        localId: r.localId!,
+        at: r.voidedAt?.toISOString() ?? null,
+        by: r.voidedByName ?? null,
+      })),
       catalogVersion: org.catalogVersion,
       full,
       upserts,

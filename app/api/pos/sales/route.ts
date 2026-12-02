@@ -103,6 +103,7 @@ export async function POST(request: Request) {
         rollPriceKobo: true,
         cartonQty: true,
         cartonPriceKobo: true,
+        extraUnits: true,
         costPriceKobo: true,
         isActive: true,
         department: true,
@@ -144,15 +145,17 @@ export async function POST(request: Request) {
       let sellSize = 1;
       let sellPriceKobo: number;
       let sellQty = line.quantity;
+      let sellName: string | null = null;
       if (line.sellUnit) {
-        const option = sellOption(product, line.sellUnit);
+        const option = sellOption(product, line.sellUnit as SellUnit);
         if (!option) {
           throw new AppError(
-            `${product.name} isn't sold by the ${sellUnitName(line.sellUnit)} any more. Refresh the till.`,
+            `${product.name} isn't sold by the ${sellUnitName(line.sellUnit) || "unit the till used"} any more. Press Reload on the till.`,
             { status: 422 },
           );
         }
         sellUnit = option.sellUnit;
+        if (option.sellUnit.startsWith("X:")) sellName = option.name;
         sellSize = option.size;
         sellPriceKobo = option.priceKobo;
       } else {
@@ -189,11 +192,12 @@ export async function POST(request: Request) {
         lineTotalKobo,
         lineProfitKobo: lineTotalKobo - costKobo,
         costKobo,
-        priceType: sellUnit === "UNIT" ? "RETAIL" : sellUnit,
+        priceType: sellUnit === "UNIT" ? "RETAIL" : sellUnit.startsWith("X:") ? "BULK" : sellUnit,
         sellUnit: byLot ? sellUnit : "UNIT",
         sellQty: byLot ? sellQty : 0,
         sellSize: byLot ? sellSize : 1,
         sellPriceKobo: byLot ? sellPriceKobo : 0,
+        sellName: byLot ? sellName : null,
         // For the totals: count and price of what was actually sold.
         totalsPriceKobo: sellPriceKobo,
         totalsQty: sellQty,
@@ -334,6 +338,7 @@ export async function POST(request: Request) {
               sellQty: l.sellQty,
               sellSize: l.sellSize,
               sellPriceKobo: l.sellPriceKobo,
+              sellName: l.sellName,
             })),
           },
         },

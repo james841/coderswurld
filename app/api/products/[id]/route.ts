@@ -17,7 +17,8 @@ import {
   validSupplierId,
 } from "../route";
 import { parseProductPatch, readBody } from "@/lib/productParse";
-import { productBusinessRules } from "@/lib/productInput";
+import { productBusinessRules, toStoredUnits } from "@/lib/productInput";
+import { extraUnitsOf } from "@/lib/pos";
 
 /**
  * One product: read it, edit it, retire it.
@@ -163,6 +164,7 @@ export async function PATCH(
         rollPriceKobo: true,
         cartonQty: true,
         cartonPriceKobo: true,
+        extraUnits: true,
         trackExpiry: true,
         expiryDate: true,
         isActive: true,
@@ -188,6 +190,9 @@ export async function PATCH(
       rollPrice: parsed.rollPrice ?? existing.rollPriceKobo,
       cartonQty: parsed.cartonQty ?? existing.cartonQty,
       cartonPrice: parsed.cartonPrice ?? existing.cartonPriceKobo,
+      extraUnits:
+        parsed.extraUnits ??
+        extraUnitsOf(existing).map((u) => ({ id: u.id, name: u.name, qty: u.qty, price: u.priceKobo })),
       trackExpiry: parsed.trackExpiry ?? existing.trackExpiry,
       expiryDate:
         parsed.expiryDate !== undefined ? parsed.expiryDate : existing.expiryDate,
@@ -221,6 +226,8 @@ export async function PATCH(
     if (parsed.rollPrice !== undefined) data.rollPriceKobo = parsed.rollPrice;
     if (parsed.cartonQty !== undefined) data.cartonQty = parsed.cartonQty;
     if (parsed.cartonPrice !== undefined) data.cartonPriceKobo = parsed.cartonPrice;
+    const ownAfter = parsed.extraUnits !== undefined ? toStoredUnits(parsed.extraUnits) : undefined;
+    if (ownAfter !== undefined) data.extraUnits = ownAfter;
     if (parsed.minStock !== undefined) data.minStock = parsed.minStock;
     if (parsed.imageUrl !== undefined) data.imageUrl = parsed.imageUrl;
     if (parsed.imageThumb !== undefined) data.imageThumb = parsed.imageThumb;
@@ -319,6 +326,8 @@ export async function PATCH(
           cartonPriceKobo: data.cartonPriceKobo as number | undefined,
           costPriceKobo: data.costPriceKobo as number | undefined,
         },
+        ownBefore: extraUnitsOf(existing),
+        ownAfter,
         source: "EDIT",
         userName: session.user.name,
       });

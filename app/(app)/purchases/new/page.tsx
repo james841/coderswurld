@@ -77,6 +77,7 @@ export default async function NewPurchasePage({
         packQty: true,
         rollQty: true,
         cartonQty: true,
+        extraUnits: true,
         trackExpiry: true,
       },
     }),

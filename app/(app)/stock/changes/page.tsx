@@ -26,7 +26,7 @@ import { PeriodPicker } from "@/components/ui/PeriodPicker";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Stock changes" };
 
-const KINDS = ["RECOUNT", "ADJUSTMENT", "DAMAGE", "EXPIRED", "OPENING"] as const;
+const KINDS = ["RECOUNT", "ADJUSTMENT", "DAMAGE", "EXPIRED", "OPENING", "RETURN"] as const;
 const LIMIT = 500;
 
 const KIND_TONE: Record<string, string> = {
@@ -35,6 +35,7 @@ const KIND_TONE: Record<string, string> = {
   DAMAGE: "bg-bad-50 text-bad-700 ring-bad-200",
   EXPIRED: "bg-warn-50 text-warn-700 ring-warn-200",
   OPENING: "bg-good-50 text-good-700 ring-good-200",
+  RETURN: "bg-brand-50 text-brand-700 ring-brand-200",
 };
 
 function initials(name: string): string {

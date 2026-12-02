@@ -13,6 +13,8 @@ export interface PickProduct {
   packQty?: number;
   rollQty?: number;
   cartonQty?: number;
+  /** The shop's own units (Bag, Crate). */
+  extraUnits?: unknown;
   trackExpiry?: boolean;
 }
 

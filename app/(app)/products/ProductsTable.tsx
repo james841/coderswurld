@@ -1,5 +1,6 @@
 "use client";
 
+import { extraUnitsOf } from "@/lib/pos";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 
@@ -48,6 +49,7 @@ export interface ProductRow {
   rollPriceKobo?: number;
   cartonQty?: number;
   cartonPriceKobo?: number;
+  extraUnits?: unknown;
   priceChangedAt?: string | Date | null;
   costPriceKobo?: number;
   minStock: number;
@@ -865,6 +867,7 @@ export function ProductsTable({
                           ["pack", row.packQty, row.packPriceKobo],
                           ["roll", row.rollQty, row.rollPriceKobo],
                           ["carton", row.cartonQty, row.cartonPriceKobo],
+                          ...extraUnitsOf(row).map((u) => [u.name.toLowerCase(), u.qty, u.priceKobo] as const),
                         ] as const
                       ).map(([name, qty, price]) =>
                         (qty ?? 0) >= 2 && (price ?? 0) > 0 ? (

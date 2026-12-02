@@ -170,7 +170,7 @@ export function SalesClient({
             icon={ReceiptText}
             label="Sales"
             value={String(totals.salesCount)}
-            note={totals.salesCount > 0 ? `${formatNaira(totals.avgKobo)} average` : "all voided"}
+            note={totals.salesCount > 0 ? `${formatNaira(totals.avgKobo)} average` : "all returned"}
           />
           <StatTile
             icon={Clock}
@@ -234,7 +234,7 @@ export function SalesClient({
                 onClick={() => setHideVoided((v) => !v)}
                 className="btn btn-ghost btn-sm ml-auto text-ink-500 hover:text-ink-900"
               >
-                {hideVoided ? `Show voided (${voidedCount})` : `Hide voided (${voidedCount})`}
+                {hideVoided ? `Show returned (${voidedCount})` : `Hide returned (${voidedCount})`}
               </button>
             )}
           </div>

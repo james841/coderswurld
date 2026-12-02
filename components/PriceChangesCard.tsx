@@ -3,7 +3,7 @@ import { ArrowDownRight, ArrowUpRight, Tag } from "lucide-react";
 
 import { prisma } from "@/lib/db";
 import { formatNaira } from "@/lib/money";
-import { NEW_PRICE_MS, PRICE_KIND_LABEL } from "@/lib/priceChanges";
+import { NEW_PRICE_MS, priceKindLabel } from "@/lib/priceChanges";
 
 /** The last 7 days of price changes, newest first. */
 async function recentPriceChanges(organizationId: string, showCost: boolean) {
@@ -48,7 +48,7 @@ export async function PriceChangesCard({
         <Link href={`/products/${r.productId}/edit`} className="min-w-0 flex-1 font-semibold text-ink-900 hover:underline">
           {r.productName}
         </Link>
-        <span className="text-xs text-ink-500">{PRICE_KIND_LABEL[r.kind] ?? r.kind}</span>
+        <span className="text-xs text-ink-500">{priceKindLabel(r.kind)}</span>
         <span className="tabular text-ink-500 line-through">{r.oldKobo > 0 ? formatNaira(r.oldKobo) : "none"}</span>
         <span className={`inline-flex items-center gap-0.5 tabular font-bold ${up ? "text-bad-700" : "text-good-700"}`}>
           {up ? <ArrowUpRight className="size-3.5" /> : <ArrowDownRight className="size-3.5" />}

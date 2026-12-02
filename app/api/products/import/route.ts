@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { recordPriceChanges } from "@/lib/priceChanges";
 import { z } from "zod";
 
@@ -10,7 +11,8 @@ import { PERMISSIONS } from "@/lib/constants";
 import { bumpCatalogVersion } from "@/lib/catalog";
 import { applyMovement } from "@/lib/stock";
 import { generateSku } from "@/lib/sequence";
-import { ProductInputSchema } from "@/lib/productInput";
+import { ProductInputSchema, toStoredUnits } from "@/lib/productInput";
+import { extraUnitsOf, MAX_EXTRA_UNITS } from "@/lib/pos";
 
 /** Big files and many shops take longer than an ordinary request (seconds). */
 export const maxDuration = 60;
@@ -108,7 +110,21 @@ export async function POST(request: Request) {
         const trackExpiry =
           raw.trackExpiry !== undefined ? raw.trackExpiry : hasExpiry ? true : undefined;
 
+        // "Other unit" columns: the shop's own unit (Bag, Crate). Named Pack,
+        // Roll or Carton? Then it fills those columns instead.
+        const ownName = text(raw.ownName);
+        const builtIn = ownName ? ({ pack: "pack", roll: "roll", carton: "carton" } as const)[ownName.toLowerCase() as "pack"] : undefined;
+        if (builtIn && (raw[`${builtIn}Qty`] === undefined || raw[`${builtIn}Qty`] === "")) {
+          raw[`${builtIn}Qty`] = raw.ownQty;
+          raw[`${builtIn}Price`] = raw.ownPrice;
+        }
+        const ownRow =
+          ownName && !builtIn && raw.ownQty !== undefined && raw.ownQty !== ""
+            ? [{ id: "new", name: ownName, qty: raw.ownQty, price: raw.ownPrice ?? "" }]
+            : [];
+
         const parsed = ProductInputSchema.safeParse({
+          extraUnits: ownRow,
           name: raw.name,
           sku: raw.sku,
           barcode: raw.barcode,
@@ -164,8 +180,20 @@ export async function POST(request: Request) {
             rollPriceKobo: true,
             cartonPriceKobo: true,
             costPriceKobo: true,
+            extraUnits: true,
           },
         });
+        // The row's own unit, merged into what the product already has: same
+        // name keeps its id (so held baskets still match), a new name is added.
+        const ownUnits = (existing: unknown) => {
+          const current = extraUnitsOf({ extraUnits: existing });
+          for (const u of toStoredUnits(input.extraUnits)) {
+            const same = current.find((c) => c.name.toLowerCase() === u.name.toLowerCase());
+            if (same) Object.assign(same, { qty: u.qty, priceKobo: u.priceKobo });
+            else if (current.length < MAX_EXTRA_UNITS) current.push({ ...u, id: Math.random().toString(36).slice(2, 10) });
+          }
+          return current as unknown as Prisma.InputJsonValue;
+        };
 
         if (match) {
           await prisma.product.update({
@@ -187,6 +215,7 @@ export async function POST(request: Request) {
               ...(raw.rollPrice !== undefined && raw.rollPrice !== "" ? { rollPriceKobo: input.rollPrice } : {}),
               ...(raw.cartonQty !== undefined && raw.cartonQty !== "" ? { cartonQty: input.cartonQty } : {}),
               ...(raw.cartonPrice !== undefined && raw.cartonPrice !== "" ? { cartonPriceKobo: input.cartonPrice } : {}),
+              ...(input.extraUnits.length ? { extraUnits: ownUnits(match.extraUnits) } : {}),
               minStock: input.minStock,
               trackExpiry: input.trackExpiry,
               expiryDate: input.trackExpiry ? input.expiryDate : null,
@@ -237,6 +266,7 @@ export async function POST(request: Request) {
                 rollPriceKobo: input.rollPrice,
                 cartonQty: input.cartonQty,
                 cartonPriceKobo: input.cartonPrice,
+                extraUnits: ownUnits([]),
                 minStock: input.minStock,
                 trackExpiry: input.trackExpiry,
                 expiryDate: input.trackExpiry ? input.expiryDate : null,

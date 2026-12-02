@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Lock, MessageCircle, Plus, Printer, ReceiptText, Send, X } from "lucide-react";
+import { CheckCircle2, Lock, MessageCircle, Plus, Printer, ReceiptText, RotateCcw, Send, Undo2, X } from "lucide-react";
 
 import { ReceiptSheet, type ReceiptSheetData } from "@/components/receipt/ReceiptSheet";
 import { formatNaira } from "@/lib/money";
@@ -34,6 +34,9 @@ export default function Receipt({
   printedAt = null,
   canReprint = true,
   onPrinted,
+  canReturn = false,
+  returned = null,
+  onReturn,
 }: {
   data: ReceiptData;
   org: { name: string; timezone: string; phone: string | null; address?: string | null; logoUrl: string | null };
@@ -56,11 +59,20 @@ export default function Receipt({
   canReprint?: boolean;
   /** Called each time the receipt is sent to print. */
   onPrinted?: () => void;
+  /** Admins and managers can return a receipt: goods back in stock. */
+  canReturn?: boolean;
+  /** Set when this receipt was returned. */
+  returned?: { at: string | null; by: string | null } | null;
+  /** Returns an error message, or null when it worked. */
+  onReturn?: (reason: string) => Promise<string | null>;
 }) {
+  const [returning, setReturning] = useState(false);
   // Printed once already in this screen, or before (from My sales).
   const [printedHere, setPrintedHere] = useState(false);
   const alreadyPrinted = printedHere || Boolean(printedAt);
-  const locked = alreadyPrinted && !canReprint;
+  // Looking back at a sale is view only for a cashier: no printing at all.
+  const viewOnly = mode === "view" && !canReprint;
+  const locked = viewOnly || (alreadyPrinted && !canReprint);
   const [lockNote, setLockNote] = useState(false);
 
   // A ref so the keyboard handler and auto-print always see the latest state.
@@ -122,6 +134,12 @@ export default function Receipt({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const typing = (e.target as HTMLElement)?.tagName === "INPUT";
+      // The browser's own print (Ctrl+P) follows the same rule as the button.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        doPrint();
+        return;
+      }
       if (e.key === "Escape") onClose();
       else if (typing) return;
       else if (e.key === "Enter") {
@@ -137,7 +155,11 @@ export default function Receipt({
   const onCredit = data.balanceKobo > 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink-950/60 p-3 backdrop-blur-[2px] sm:p-6">
+    <div
+      className={`fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink-950/60 p-3 backdrop-blur-[2px] sm:p-6 ${
+        locked ? "print:hidden" : ""
+      }`}
+    >
       <div className={`flex max-h-[calc(100dvh-1.5rem)] w-full ${
           settings.receiptWidth === "A4" ? "max-w-3xl" : "max-w-md"
         } flex-col overflow-hidden rounded-3xl bg-white shadow-2xl sm:max-h-[calc(100dvh-3rem)]`}>
@@ -233,7 +255,25 @@ export default function Receipt({
         ) : null}
 
         {/* ── Actions ─────────────────────────────────────────────────── */}
-        {alreadyPrinted ? (
+        {returned ? (
+          <div className="flex items-start gap-2 border-t border-bad-100 bg-bad-50 px-4 py-2.5 text-sm text-bad-700">
+            <Undo2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <p>
+              <strong>Returned.</strong> The goods went back into stock and this is no longer counted as a sale
+              {returned.by ? `. Returned by ${returned.by}` : ""}
+              {returned.at
+                ? ` on ${new Intl.DateTimeFormat("en-NG", { timeZone: org.timezone, dateStyle: "medium", timeStyle: "short" }).format(new Date(returned.at))}`
+                : ""}
+              .
+            </p>
+          </div>
+        ) : null}
+        {viewOnly ? (
+          <div className="flex items-start gap-2 border-t border-hairline bg-canvas px-4 py-2.5 text-sm text-ink-600">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <p>View only. A receipt is printed once, when the sale is made. Ask a manager or admin if it must be printed again.</p>
+          </div>
+        ) : alreadyPrinted ? (
           <div
             className={`flex items-start gap-2 border-t px-4 py-2.5 text-sm ${
               locked && lockNote ? "border-sell-100 bg-sell-50 text-sell-700" : "border-hairline bg-canvas text-ink-600"
@@ -249,7 +289,8 @@ export default function Receipt({
             </p>
           </div>
         ) : null}
-        <div className="grid grid-cols-3 gap-2 border-t border-hairline p-4">
+        <div className={`grid gap-2 border-t border-hairline p-4 ${viewOnly ? "grid-cols-2" : "grid-cols-3"}`}>
+          {viewOnly ? null : (
           <button
             type="button"
             onClick={doPrint}
@@ -259,6 +300,7 @@ export default function Receipt({
             {locked ? <Lock className="h-4 w-4" aria-hidden /> : <Printer className="h-4 w-4" aria-hidden />}
             {locked ? "Printed" : alreadyPrinted ? "Print again" : "Print"}
           </button>
+          )}
           <button
             type="button"
             onClick={() => (waOpen ? setWaOpen(false) : openWhatsApp())}
@@ -273,11 +315,36 @@ export default function Receipt({
             {mode === "view" ? "Close" : "New sale"}
           </button>
         </div>
+        {mode === "view" && canReturn && !returned && onReturn ? (
+          <div className="-mt-1 px-4 pb-3">
+            <button
+              type="button"
+              onClick={() => setReturning(true)}
+              className="btn w-full border border-bad-200 bg-white text-bad-700 hover:bg-bad-50"
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden />
+              Return this receipt
+            </button>
+          </div>
+        ) : null}
         <p className="-mt-2 hidden pb-3 text-center text-xs text-ink-400 sm:block">
           {mode === "view" ? "Esc to close" : "Enter for the next customer"}
           {locked ? "" : " · P to print"} · W for WhatsApp
         </p>
       </div>
+      {returning && onReturn ? (
+        <ReturnDialog
+          receiptNo={data.receiptNo}
+          totalKobo={data.totalKobo}
+          items={data.items.reduce((n, i) => n + i.quantity, 0)}
+          onCancel={() => setReturning(false)}
+          onConfirm={async (reason) => {
+            const error = await onReturn(reason);
+            if (!error) setReturning(false);
+            return error;
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -329,4 +396,109 @@ function receiptText(
   if (phones.length) lines.push(`Call us: ${phones.join(", ")}`);
   if (design.extraLine) lines.push(design.extraLine);
   return lines.join("\n");
+}
+
+const QUICK_REASONS = ["Printed by mistake", "Customer returned the goods", "Wrong items rung up", "Customer didn't pay"];
+
+/** Ask why, then return the receipt. */
+function ReturnDialog({
+  receiptNo,
+  totalKobo,
+  items,
+  onCancel,
+  onConfirm,
+}: {
+  receiptNo: string | null;
+  totalKobo: number;
+  items: number;
+  onCancel: () => void;
+  onConfirm: (reason: string) => Promise<string | null>;
+}) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ok = reason.trim().length >= 3;
+
+  async function submit() {
+    if (!ok || busy) return;
+    setBusy(true);
+    setError(null);
+    const message = await onConfirm(reason.trim());
+    if (message) {
+      setError(message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-ink-950/60 p-4" onClick={onCancel}>
+      <div
+        role="dialog"
+        aria-label="Return receipt"
+        className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="texture-waves bg-bad-700 px-5 py-4 text-white">
+          <p className="flex items-center gap-2 text-sm font-semibold text-white/85">
+            <RotateCcw className="h-4 w-4" aria-hidden />
+            Return receipt {receiptNo ?? ""}
+          </p>
+          <p className="tabular mt-1 text-2xl font-extrabold">{formatNaira(totalKobo)}</p>
+          <p className="text-sm text-white/80">
+            {items === 1 ? "1 item goes" : `${items} items go`} back into stock
+          </p>
+        </div>
+        <div className="space-y-3 p-5">
+          <p className="text-sm text-ink-700">
+            The sale comes off the cashier&apos;s sales and today&apos;s totals. This can&apos;t be undone.
+          </p>
+          <div>
+            <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-ink-500">Why is it being returned?</p>
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_REASONS.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setReason(r)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 transition ${
+                    reason === r ? "bg-navy-800 text-white ring-navy-800" : "bg-white text-ink-700 ring-hairline hover:bg-canvas"
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            <input
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter") void submit();
+                if (e.key === "Escape") onCancel();
+              }}
+              placeholder="Or type the reason"
+              maxLength={300}
+              className="input mt-2"
+              autoFocus
+            />
+          </div>
+          {error ? <p className="rounded-lg bg-bad-50 px-3 py-2 text-sm font-medium text-bad-700">{error}</p> : null}
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button type="button" onClick={onCancel} className="btn btn-outline">
+              Keep the sale
+            </button>
+            <button
+              type="button"
+              onClick={() => void submit()}
+              disabled={!ok || busy}
+              className="btn bg-bad-700 text-white hover:brightness-110 disabled:opacity-50"
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden />
+              {busy ? "Returning…" : "Return receipt"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }

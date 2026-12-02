@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Pencil, Plus, X } from "lucide-react";
 
 import { Barcode } from "@/components/Barcode";
 import { productListUrl, rememberEditedProduct } from "@/lib/productListReturn";
@@ -48,6 +49,8 @@ export interface ProductFormValues {
   rollPriceKobo?: number;
   cartonQty?: number;
   cartonPriceKobo?: number;
+  /** The shop's own selling units (Bag, Crate...). */
+  extraUnits?: { id: string; name: string; qty: number; priceKobo: number }[];
   minStock: number;
   trackExpiry: boolean;
   expiryDate: string | null;
@@ -77,6 +80,8 @@ interface FormState {
   rollPrice: string;
   cartonQty: string;
   cartonPrice: string;
+  /** The shop's own selling units, as typed. */
+  ownUnits: OwnUnitDraft[];
   minStock: string;
   openingStock: string;
   trackExpiry: boolean;
@@ -104,6 +109,7 @@ const BLANK: FormState = {
   rollPrice: "",
   cartonQty: "",
   cartonPrice: "",
+  ownUnits: [],
   minStock: "0",
   openingStock: "",
   trackExpiry: false,
@@ -134,6 +140,12 @@ function seedFrom(product: ProductFormValues): FormState {
     rollPrice: naira(product.rollPriceKobo ?? 0),
     cartonQty: product.cartonQty ? String(product.cartonQty) : "",
     cartonPrice: naira(product.cartonPriceKobo ?? 0),
+    ownUnits: (product.extraUnits ?? []).map((u) => ({
+      id: u.id,
+      name: u.name,
+      qty: String(u.qty),
+      price: naira(u.priceKobo),
+    })),
     minStock: String(product.minStock),
     openingStock: "",
     trackExpiry: product.trackExpiry,
@@ -324,6 +336,7 @@ export function ProductForm({
       rollPrice: form.rollPrice,
       cartonQty: form.cartonQty.trim() || "0",
       cartonPrice: form.cartonPrice,
+      extraUnits: form.ownUnits.map((u) => ({ id: u.id, name: u.name, qty: u.qty.trim() || "0", price: u.price })),
       minStock: form.minStock,
       trackExpiry: form.trackExpiry,
       expiryDate: form.expiryDate,
@@ -687,8 +700,8 @@ export function ProductForm({
             <div className="mt-4 rounded-xl border border-hairline bg-canvas/60 p-3.5">
               <p className="text-sm font-semibold text-ink-900">Sell in bulk too? (optional)</p>
               <p className="mt-0.5 text-xs text-ink-500">
-                Leave these empty if you only sell this one by one. Prices here are for the{" "}
-                <strong className="text-ink-700">whole</strong> wholesale or pack, not each.
+                Leave this empty if you only sell this one by one. Prices here are for the{" "}
+                <strong className="text-ink-700">whole</strong> wholesale, bag, carton or crate, not each.
               </p>
 
               <BulkRow
@@ -707,53 +720,20 @@ export function ProductForm({
                 onQty={(v) => set("wholesaleMinQty", v)}
                 onPrice={(v) => set("wholesalePrice", v)}
               />
-              <BulkRow
-                tone="good"
-                title="Pack"
-                qtyId="pf-pack-qty"
-                priceId="pf-pack-price"
-                qty={form.packQty}
-                price={form.packPrice}
+              <UnitsEditor
+                form={form}
+                errors={errors}
                 unit={unitLabel(form.unit)}
-                unitPrice={form.sellingPrice}
-                qtyLabel="How many in one pack"
-                priceLabel="Price for one pack"
-                qtyError={errors.packQty}
-                priceError={errors.packPrice}
-                onQty={(v) => set("packQty", v)}
-                onPrice={(v) => set("packPrice", v)}
-              />
-              <BulkRow
-                tone="navy"
-                title="Roll"
-                qtyId="pf-roll-qty"
-                priceId="pf-roll-price"
-                qty={form.rollQty}
-                price={form.rollPrice}
-                unit={unitLabel(form.unit)}
-                unitPrice={form.sellingPrice}
-                qtyLabel="How many in one roll"
-                priceLabel="Price for one roll"
-                qtyError={errors.rollQty}
-                priceError={errors.rollPrice}
-                onQty={(v) => set("rollQty", v)}
-                onPrice={(v) => set("rollPrice", v)}
-              />
-              <BulkRow
-                tone="ink"
-                title="Carton"
-                qtyId="pf-carton-qty"
-                priceId="pf-carton-price"
-                qty={form.cartonQty}
-                price={form.cartonPrice}
-                unit={unitLabel(form.unit)}
-                unitPrice={form.sellingPrice}
-                qtyLabel="How many in one carton"
-                priceLabel="Price for one carton"
-                qtyError={errors.cartonQty}
-                priceError={errors.cartonPrice}
-                onQty={(v) => set("cartonQty", v)}
-                onPrice={(v) => set("cartonPrice", v)}
+                onChange={(patch) => {
+                  setForm((prev) => ({ ...prev, ...patch }));
+                  setErrors((prev) => {
+                    const next = { ...prev };
+                    for (const k of Object.keys(next)) {
+                      if (/^(pack|roll|carton)(Qty|Price)$|^extraUnits/.test(k)) delete next[k];
+                    }
+                    return next;
+                  });
+                }}
               />
             </div>
           </section>
@@ -1226,7 +1206,10 @@ function zodFields(error: {
 }): Record<string, string> {
   const out: Record<string, string> = {};
   for (const issue of error.issues) {
-    const key = String(issue.path[0] ?? "form");
+    const key =
+      issue.path[0] === "extraUnits" && issue.path[1] !== undefined
+        ? `extraUnits.${String(issue.path[1])}`
+        : String(issue.path[0] ?? "form");
     if (!out[key]) out[key] = issue.message;
   }
   return out;
@@ -1334,6 +1317,317 @@ function BulkRow({
           {n} {unit} for {fmt(total)} = <strong className="text-ink-900">{fmt(each)} each</strong>
           {single > each ? <span className="text-good-700"> · saves {fmt(single - each)} each</span> : null}
           {". "}Selling 10 takes {n * 10} {unit} from stock.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+// ── Bigger units: pack, carton, bag, crate... named by the shop ─────────────
+
+interface OwnUnitDraft {
+  id: string;
+  name: string;
+  qty: string;
+  price: string;
+}
+
+type BuiltIn = "PACK" | "ROLL" | "CARTON";
+const BUILT_IN: Record<BuiltIn, { name: string; qty: "packQty" | "rollQty" | "cartonQty"; price: "packPrice" | "rollPrice" | "cartonPrice" }> = {
+  PACK: { name: "Pack", qty: "packQty", price: "packPrice" },
+  ROLL: { name: "Roll", qty: "rollQty", price: "rollPrice" },
+  CARTON: { name: "Carton", qty: "cartonQty", price: "cartonPrice" },
+};
+
+/** Ready names to tap. Anything else can be typed. */
+const UNIT_SUGGESTIONS = ["Bag", "Carton", "Crate", "Pack", "Dozen", "Bundle", "Tray", "Roll", "Sachet", "Box", "Bottle case", "Half carton"];
+
+/** Colours the rows take in turn, so each unit stands apart. */
+const ROW_TONES = [
+  { text: "text-good-700", dot: "bg-good-700", ring: "ring-good-200" },
+  { text: "text-navy-700", dot: "bg-navy-600", ring: "ring-navy-200" },
+  { text: "text-warn-700", dot: "bg-warn-500", ring: "ring-warn-200" },
+  { text: "text-sell-700", dot: "bg-sell-600", ring: "ring-sell-100" },
+  { text: "text-ink-800", dot: "bg-ink-700", ring: "ring-ink-200" },
+];
+
+function newUnitId(): string {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+/**
+ * One list for every bigger way of selling this product. The shop picks or
+ * types the name (Bag, Crate, Carton...), how many pieces are in one and the
+ * price of one. Pack, roll and carton keep their own fields underneath, so
+ * products set up before this still work; any other name is saved as the
+ * shop's own unit.
+ */
+function UnitsEditor({
+  form,
+  errors,
+  unit,
+  onChange,
+}: {
+  form: FormState;
+  errors: Record<string, string>;
+  unit: string;
+  onChange: (patch: Partial<FormState>) => void;
+}) {
+  const builtInsInUse = (Object.keys(BUILT_IN) as BuiltIn[]).filter(
+    (k) => form[BUILT_IN[k].qty].trim() !== "" || form[BUILT_IN[k].price].trim() !== "",
+  );
+  // A pack, roll or carton row stays on screen once added, even while empty.
+  const [shown, setShown] = useState<BuiltIn[]>(builtInsInUse);
+  const visibleBuiltIns = (Object.keys(BUILT_IN) as BuiltIn[]).filter(
+    (k) => shown.includes(k) || builtInsInUse.includes(k),
+  );
+  const [typing, setTyping] = useState(false);
+  const [typed, setTyped] = useState("");
+  const focusId = useRef<string | null>(null);
+
+  const usedNames = new Set([
+    ...visibleBuiltIns.map((k) => BUILT_IN[k].name.toLowerCase()),
+    ...form.ownUnits.map((u) => u.name.trim().toLowerCase()),
+  ]);
+  const total = visibleBuiltIns.length + form.ownUnits.length;
+  const full = form.ownUnits.length >= 8;
+
+  function add(rawName: string) {
+    const name = rawName.trim().replace(/\s+/g, " ").slice(0, 30);
+    if (!name || usedNames.has(name.toLowerCase())) return;
+    const builtIn = (Object.keys(BUILT_IN) as BuiltIn[]).find((k) => BUILT_IN[k].name.toLowerCase() === name.toLowerCase());
+    if (builtIn) {
+      setShown((prev) => [...prev, builtIn]);
+      focusId.current = `pf-${builtIn.toLowerCase()}-qty`;
+    } else {
+      if (full) return;
+      const id = newUnitId();
+      onChange({ ownUnits: [...form.ownUnits, { id, name, qty: "", price: "" }] });
+      focusId.current = `pf-own-${id}-qty`;
+    }
+    setTyping(false);
+    setTyped("");
+  }
+
+  // Put the cursor in the new row's "how many" box.
+  useEffect(() => {
+    if (!focusId.current) return;
+    const el = document.getElementById(focusId.current) as HTMLInputElement | null;
+    if (el) {
+      el.focus();
+      focusId.current = null;
+    }
+  });
+
+  function removeBuiltIn(k: BuiltIn) {
+    setShown((prev) => prev.filter((x) => x !== k));
+    onChange({ [BUILT_IN[k].qty]: "", [BUILT_IN[k].price]: "" } as Partial<FormState>);
+  }
+
+  function setOwn(id: string, patch: Partial<OwnUnitDraft>) {
+    onChange({ ownUnits: form.ownUnits.map((u) => (u.id === id ? { ...u, ...patch } : u)) });
+  }
+
+  let toneIndex = 0;
+  const nextTone = () => ROW_TONES[toneIndex++ % ROW_TONES.length];
+
+  return (
+    <div className="mt-3 border-t border-hairline pt-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-xs font-bold uppercase tracking-wide text-ink-800">Bigger units</p>
+        <p className="text-xs text-ink-500">Bag, carton, crate, or any name you use</p>
+      </div>
+
+      {total > 0 ? (
+        <div className="mt-2 space-y-2">
+          {visibleBuiltIns.map((k) => {
+            const b = BUILT_IN[k];
+            return (
+              <UnitRow
+                key={k}
+                tone={nextTone()}
+                idBase={`pf-${k.toLowerCase()}`}
+                name={b.name}
+                nameLocked
+                qty={form[b.qty]}
+                price={form[b.price]}
+                unit={unit}
+                unitPrice={form.sellingPrice}
+                error={errors[b.qty] || errors[b.price]}
+                onQty={(v) => onChange({ [b.qty]: v } as Partial<FormState>)}
+                onPrice={(v) => onChange({ [b.price]: v } as Partial<FormState>)}
+                onRemove={() => removeBuiltIn(k)}
+              />
+            );
+          })}
+          {form.ownUnits.map((u, i) => (
+            <UnitRow
+              key={u.id}
+              tone={nextTone()}
+              idBase={`pf-own-${u.id}`}
+              name={u.name}
+              qty={u.qty}
+              price={u.price}
+              unit={unit}
+              unitPrice={form.sellingPrice}
+              error={errors[`extraUnits.${i}`]}
+              onName={(v) => setOwn(u.id, { name: v })}
+              onQty={(v) => setOwn(u.id, { qty: v })}
+              onPrice={(v) => setOwn(u.id, { price: v })}
+              onRemove={() => onChange({ ownUnits: form.ownUnits.filter((x) => x.id !== u.id) })}
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {/* Add one: tap a ready name, or type your own. */}
+      <div className="mt-3 rounded-xl border border-dashed border-ink-200 bg-white p-3">
+        <p className="mb-2 text-xs font-semibold text-ink-600">
+          {total === 0 ? "Do you also sell this by the bag, carton or crate? Add it:" : "Add another:"}
+        </p>
+        <div className="flex flex-wrap gap-1.5">
+          {UNIT_SUGGESTIONS.filter((n) => !usedNames.has(n.toLowerCase())).map((n) => (
+            <button
+              key={n}
+              type="button"
+              onClick={() => add(n)}
+              disabled={full && !BUILT_IN[n.toUpperCase() as BuiltIn]}
+              className="inline-flex items-center gap-1 rounded-full bg-canvas px-3 py-1.5 text-xs font-semibold text-ink-700 ring-1 ring-hairline transition hover:bg-brand-50 hover:text-brand-800 hover:ring-brand-200 disabled:opacity-40"
+            >
+              <Plus className="size-3.5" aria-hidden />
+              {n}
+            </button>
+          ))}
+          {typing ? (
+            <span className="inline-flex items-center gap-1">
+              <input
+                autoFocus
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    add(typed);
+                  } else if (e.key === "Escape") {
+                    setTyping(false);
+                    setTyped("");
+                  }
+                }}
+                placeholder="e.g. Big bag"
+                maxLength={30}
+                className="input h-8 w-36 text-xs"
+                aria-label="Name of your selling unit"
+              />
+              <button type="button" onClick={() => add(typed)} className="btn btn-primary btn-sm h-8">
+                Add
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setTyping(true)}
+              disabled={full}
+              className="inline-flex items-center gap-1 rounded-full bg-navy-50 px-3 py-1.5 text-xs font-bold text-navy-700 ring-1 ring-navy-200 transition hover:bg-navy-100 disabled:opacity-40"
+            >
+              <Pencil className="size-3.5" aria-hidden />
+              Type your own name
+            </button>
+          )}
+        </div>
+        {typed && usedNames.has(typed.trim().toLowerCase()) ? (
+          <p className="mt-1.5 text-xs text-bad-700">You already have a &ldquo;{typed.trim()}&rdquo;.</p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function UnitRow({
+  tone,
+  idBase,
+  name,
+  nameLocked,
+  qty,
+  price,
+  unit,
+  unitPrice,
+  error,
+  onName,
+  onQty,
+  onPrice,
+  onRemove,
+}: {
+  tone: { text: string; dot: string; ring: string };
+  idBase: string;
+  name: string;
+  nameLocked?: boolean;
+  qty: string;
+  price: string;
+  unit: string;
+  unitPrice: string;
+  error?: string;
+  onName?: (v: string) => void;
+  onQty: (v: string) => void;
+  onPrice: (v: string) => void;
+  onRemove: () => void;
+}) {
+  const n = Number(qty);
+  const total = Number(String(price).replace(/[^0-9.]/g, ""));
+  const single = Number(String(unitPrice).replace(/[^0-9.]/g, ""));
+  const each = n >= 1 && total > 0 ? total / n : null;
+  const fmt = (v: number) => `₦${v.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+  const label = name.trim() || "this unit";
+  return (
+    <div className={`rounded-xl bg-white p-3 ring-1 ${error ? "ring-bad-500" : tone.ring}`}>
+      <div className="flex items-center gap-2">
+        <span className={`size-2.5 shrink-0 rounded-full ${tone.dot}`} aria-hidden />
+        {nameLocked ? (
+          <p className={`text-sm font-extrabold ${tone.text}`}>{name}</p>
+        ) : (
+          <input
+            value={name}
+            onChange={(e) => onName?.(e.target.value.slice(0, 30))}
+            className={`min-w-0 flex-1 rounded-md bg-transparent px-1 py-0.5 text-sm font-extrabold outline-none ring-1 ring-transparent hover:ring-hairline focus:ring-navy-300 ${tone.text}`}
+            aria-label="Unit name"
+            maxLength={30}
+          />
+        )}
+        <button
+          type="button"
+          onClick={onRemove}
+          className="ml-auto rounded-full p-1 text-ink-400 transition hover:bg-bad-50 hover:text-bad-700"
+          aria-label={`Remove ${label}`}
+          title={`Stop selling by the ${label.toLowerCase()}`}
+        >
+          <X className="size-4" />
+        </button>
+      </div>
+      <div className="mt-2 grid gap-2.5 sm:grid-cols-2">
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-ink-600">How many in one {label.toLowerCase()}</span>
+          <span className="flex items-center gap-2">
+            <input
+              id={`${idBase}-qty`}
+              className="input"
+              value={qty}
+              onChange={(e) => onQty(e.target.value.replace(/[^0-9]/g, ""))}
+              inputMode="numeric"
+              placeholder="e.g. 20"
+            />
+            <span className="shrink-0 text-sm text-ink-500">{unit}</span>
+          </span>
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-ink-600">Price of one {label.toLowerCase()}</span>
+          <MoneyInput id={`${idBase}-price`} value={price} onChange={onPrice} placeholder="0" invalid={Boolean(error)} />
+        </label>
+      </div>
+      {error ? (
+        <p className="mt-1.5 text-xs font-medium text-bad-700">{error}</p>
+      ) : each !== null ? (
+        <p className="mt-1.5 text-xs text-ink-600">
+          {n} for {fmt(total)} = <strong className="text-ink-900">{fmt(each)} each</strong>
+          {single > each ? <span className="text-good-700"> · saves {fmt(single - each)} each</span> : null}
         </p>
       ) : null}
     </div>

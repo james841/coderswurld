@@ -480,7 +480,7 @@ export type SaleStatus =
 
 export const SALE_STATUS_LABELS: Record<SaleStatus, string> = {
   COMPLETED: "Completed",
-  VOIDED: "Voided",
+  VOIDED: "Returned",
   REFUNDED: "Refunded",
   PARTIAL_REFUND: "Part refunded",
 };
@@ -504,7 +504,7 @@ export const MOVEMENT_LABELS: Record<MovementType, string> = {
   OPENING: "Opening stock",
   PURCHASE: "Purchase received",
   SALE: "Sold",
-  RETURN: "Customer return",
+  RETURN: "Receipt returned",
   ADJUSTMENT: "Manual adjustment",
   TRANSFER_IN: "Transferred in",
   TRANSFER_OUT: "Transferred out",

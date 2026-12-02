@@ -122,6 +122,21 @@ export const ProductInputSchema = z.object({
   rollPrice: moneyField("roll price").default(0),
   cartonQty: z.coerce.number().int().min(0).max(100_000).default(0),
   cartonPrice: moneyField("carton price").default(0),
+  /**
+   * The shop's own selling units, named by them: a Bag of 20, a Crate of 24.
+   * Price is in naira like the other price fields.
+   */
+  extraUnits: z
+    .array(
+      z.object({
+        id: z.string().regex(/^[A-Za-z0-9]{1,16}$/),
+        name: z.string().trim().min(1, "Give the unit a name.").max(30, "Keep the name short."),
+        qty: z.coerce.number().int().min(0).max(100_000),
+        price: moneyField("unit price"),
+      }),
+    )
+    .max(8, "Up to 8 of your own selling units.")
+    .default([]),
 
   minStock: quantityField.default(0),
   /** Quantity at the branch on create. Ignored on edit — stock moves via the ledger. */
@@ -183,6 +198,7 @@ export function productBusinessRules(input: {
   rollPrice?: number;
   cartonQty?: number;
   cartonPrice?: number;
+  extraUnits?: { id: string; name: string; qty: number; price: number }[];
   trackExpiry?: boolean;
   expiryDate?: Date | null;
   name?: string;
@@ -227,6 +243,25 @@ export function productBusinessRules(input: {
     }
   }
 
+  // The shop's own units: same rules, and no two with the same name.
+  const seen = new Set<string>([
+    ...((input.packQty ?? 0) >= 2 ? ["pack"] : []),
+    ...((input.rollQty ?? 0) >= 2 ? ["roll"] : []),
+    ...((input.cartonQty ?? 0) >= 2 ? ["carton"] : []),
+  ]);
+  (input.extraUnits ?? []).forEach((u, i) => {
+    const name = u.name.trim();
+    const key = name.toLowerCase();
+    const field = `extraUnits.${i}`;
+    if (seen.has(key)) problems[field] = `You already have a "${name}". Use a different name.`;
+    else if (u.qty < 2) problems[field] = `How many are in one ${name}? At least 2.`;
+    else if (!(u.price > 0)) problems[field] = `Enter the price of one whole ${name}.`;
+    else if (selling > 0 && u.price > selling * u.qty) {
+      problems[field] = `One ${name} costs more than buying ${u.qty} one by one. Enter the price for the whole ${name}.`;
+    }
+    seen.add(key);
+  });
+
   if (cost > 0 && selling === 0) {
     problems.sellingPrice = "You've entered a cost but no selling price.";
   }
@@ -242,4 +277,11 @@ export function productBusinessRules(input: {
   }
 
   return problems;
+}
+
+/** Turn the form's units (price in kobo already, from moneyField) into what's stored. */
+export function toStoredUnits(units: { id: string; name: string; qty: number; price: number }[] | undefined) {
+  return (units ?? [])
+    .filter((u) => u.name.trim() && u.qty >= 2 && u.price > 0)
+    .map((u) => ({ id: u.id, name: u.name.trim().slice(0, 30), qty: Math.round(u.qty), priceKobo: Math.round(u.price) }));
 }

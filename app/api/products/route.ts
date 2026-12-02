@@ -10,7 +10,7 @@ import { generateSku } from "@/lib/sequence";
 import { applyMovement } from "@/lib/stock";
 import { Prisma } from "@prisma/client";
 import { listProducts } from "@/lib/productList";
-import { productBusinessRules } from "@/lib/productInput";
+import { productBusinessRules, toStoredUnits } from "@/lib/productInput";
 import { parseQuery, parseProduct, readBody } from "@/lib/productParse";
 
 /**
@@ -112,6 +112,7 @@ export async function POST(request: Request) {
           rollPriceKobo: parsed.rollPrice,
           cartonQty: parsed.cartonQty,
           cartonPriceKobo: parsed.cartonPrice,
+          extraUnits: toStoredUnits(parsed.extraUnits),
           minStock: parsed.minStock,
           trackExpiry: parsed.trackExpiry,
           expiryDate: parsed.trackExpiry ? parsed.expiryDate : null,

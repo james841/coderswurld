@@ -57,6 +57,7 @@ export default async function CashierSalesPage({
   const query = await searchParams;
 
   const isSelf = id === user.id;
+  const canViewAll = hasPermission(user, PERMISSIONS.SALES_VIEW_ALL);
   const allowed =
     hasPermission(user, PERMISSIONS.SALES_VIEW_ALL) || (isSelf && hasPermission(user, PERMISSIONS.SALES_VIEW));
   if (!allowed) return <NoAccess what="this cashier's sales" />;
@@ -94,7 +95,8 @@ export default async function CashierSalesPage({
       orderBy: { _sum: { lineTotalKobo: "desc" } },
     }),
     prisma.sale.findMany({
-      where: saleWhere,
+      // Returned receipts stay visible to managers (marked Returned), not to the cashier.
+      where: canViewAll ? saleWhere : { ...saleWhere, status: "COMPLETED" },
       orderBy: { soldAt: "desc" },
       take: LIST_LIMIT,
       select: {
@@ -306,7 +308,7 @@ export default async function CashierSalesPage({
                     {s._count.items} {s._count.items === 1 ? "product" : "products"} ·{" "}
                     {PAYMENT_METHOD_LABELS[s.paymentMethod as PaymentMethod] ?? s.paymentMethod}
                   </span>
-                  {s.status !== "COMPLETED" ? <span className="badge badge-bad">Voided</span> : null}
+                  {s.status !== "COMPLETED" ? <span className="badge badge-bad">Returned</span> : null}
                   {s.balanceKobo > 0 && s.status === "COMPLETED" ? (
                     <span className="badge badge-warn">Owes {formatNaira(s.balanceKobo)}</span>
                   ) : null}

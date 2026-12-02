@@ -7,6 +7,7 @@ import { ArrowLeft } from "lucide-react";
 import { requireTenant } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canReprint, hasPermission } from "@/lib/permissions";
+import { canReturnSale } from "@/lib/saleReturn";
 import { PERMISSIONS } from "@/lib/constants";
 
 import { NoAccess } from "@/components/ui/NoAccess";
@@ -64,6 +65,8 @@ export default async function SaleDetailPage({
       balanceKobo: true,
       note: true,
       voidedReason: true,
+      voidedAt: true,
+      voidedByName: true,
       cashierId: true,
       cashier: { select: { name: true } },
       customer: { select: { id: true, name: true, phone: true } },
@@ -83,6 +86,7 @@ export default async function SaleDetailPage({
           sellUnit: true,
           sellQty: true,
           sellSize: true,
+          sellName: true,
           sellPriceKobo: true,
         },
       },
@@ -131,6 +135,8 @@ export default async function SaleDetailPage({
     balanceKobo: sale.balanceKobo,
     note: sale.note,
     voidedReason: sale.voidedReason,
+    voidedAt: sale.voidedAt ? sale.voidedAt.toISOString() : null,
+    voidedByName: sale.voidedByName,
     cashierName: sale.cashier.name,
     customer: sale.customer,
     branch: sale.branch,
@@ -142,7 +148,7 @@ export default async function SaleDetailPage({
       sku: it.sku,
       ...(it.sellUnit !== "UNIT" && it.sellQty > 0
         ? {
-            unit: sellUnitLabel(it.sellUnit, it.sellSize, it.unit),
+            unit: sellUnitLabel(it.sellUnit, it.sellSize, it.unit, it.sellName),
             quantity: it.sellQty,
             unitPriceKobo: it.sellPriceKobo,
           }
@@ -153,7 +159,7 @@ export default async function SaleDetailPage({
     })),
   };
 
-  const canVoid = hasPermission(user, PERMISSIONS.SALES_VOID) && sale.status === "COMPLETED";
+  const canVoid = canReturnSale(user) && sale.status === "COMPLETED";
 
   return (
     <>

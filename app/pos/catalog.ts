@@ -72,6 +72,9 @@ export interface RecentSale {
   printedAt?: string | null;
   /** How many times it has been printed here. */
   printCount?: number;
+  /** Returned by an admin or manager: goods back in stock, no longer a sale. */
+  returnedAt?: string | null;
+  returnedBy?: string | null;
 }
 
 /** How many recent sales each device keeps. */
@@ -145,6 +148,23 @@ export async function listRecent(db: PosDexie): Promise<RecentSale[]> {
     return await db.recent.orderBy("soldAt").reverse().limit(RECENT_KEEP).toArray();
   } catch {
     return [];
+  }
+}
+
+/** Mark sales on this till as returned (from a sync or a return made here). */
+export async function applyReturned(
+  db: PosDexie,
+  rows: { localId: string; at: string | null; by: string | null }[],
+): Promise<void> {
+  try {
+    for (const r of rows) {
+      const row = await db.recent.get(r.localId);
+      if (row && !row.returnedAt) {
+        await db.recent.update(r.localId, { returnedAt: r.at ?? new Date().toISOString(), returnedBy: r.by });
+      }
+    }
+  } catch {
+    // Storage blocked: the list just won't hide it until next time.
   }
 }
 
@@ -295,6 +315,7 @@ export async function runSync(
       throw new Error(`Sync failed (${res.status})`);
     }
     const data = (await res.json()) as SyncResponse;
+    if (data.returned?.length) await applyReturned(db, data.returned);
     if (!first) {
       first = data;
       total = data.total ?? data.upserts.length;

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { requireTenant } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { canReprint, hasPermission } from "@/lib/permissions";
+import { canReturnSale } from "@/lib/saleReturn";
 import { PERMISSIONS } from "@/lib/constants";
 
 import { OfflineReady } from "@/components/OfflineReady";
@@ -101,6 +102,7 @@ export default async function PosPage() {
       creditSale: hasPermission(session.user, PERMISSIONS.POS_CREDIT_SALE),
       priceOverride: hasPermission(session.user, PERMISSIONS.POS_PRICE_OVERRIDE),
       reprint: canReprint(session.user),
+      returnSale: canReturnSale(session.user),
     },
     categories: categories.map((c) => ({ id: c.id, name: c.name, color: c.color })),
     settings: {

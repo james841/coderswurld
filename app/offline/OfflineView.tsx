@@ -302,6 +302,11 @@ export function OfflineView() {
                               {(p.packQty ?? 0) >= 2 && (p.packPriceKobo ?? 0) > 0 ? (
                                 <span className="block text-xs">pack {formatNaira(p.packPriceKobo ?? 0)} / {p.packQty}</span>
                               ) : null}
+                              {(p.extraUnits ?? []).map((u) => (
+                                <span key={u.id} className="block text-xs">
+                                  {u.name.toLowerCase()} {formatNaira(u.priceKobo)} / {u.qty}
+                                </span>
+                              ))}
                             </td>
                             <td data-numeric>
                               <span

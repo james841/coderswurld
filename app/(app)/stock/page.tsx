@@ -149,7 +149,7 @@ export default async function StockPage({
         FROM "StockMovement" m
         LEFT JOIN "User" u ON u.id = m."userId"
         WHERE m."organizationId" = ${org.id} AND m."branchId" = ${selectedBranchId}
-          AND m.type::text IN ('RECOUNT', 'ADJUSTMENT', 'DAMAGE', 'EXPIRED', 'OPENING')
+          AND m.type::text IN ('RECOUNT', 'ADJUSTMENT', 'DAMAGE', 'EXPIRED', 'OPENING', 'RETURN')
           AND m."productId" IN (${Prisma.join(products.map((p) => p.id))})
         ORDER BY m."productId", m."createdAt" DESC`
     : [];

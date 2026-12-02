@@ -54,6 +54,9 @@ const COLUMNS: { key: string; label: string; aliases: string[]; required?: boole
   { key: "rollPrice", label: "Roll price", aliases: ["roll price", "price per roll"] },
   { key: "cartonQty", label: "Carton quantity", aliases: ["carton qty", "carton quantity", "ctn qty", "units per carton", "qty per carton"] },
   { key: "cartonPrice", label: "Carton price", aliases: ["carton price", "ctn price", "price per carton"] },
+  { key: "ownName", label: "Other unit name", aliases: ["other unit name", "other unit", "own unit", "unit name", "bag/crate name"] },
+  { key: "ownQty", label: "Other unit quantity", aliases: ["other unit quantity", "other unit qty", "pieces in other unit", "qty per bag", "qty per crate"] },
+  { key: "ownPrice", label: "Other unit price", aliases: ["other unit price", "price per bag", "price per crate"] },
   { key: "openingStock", label: "Quantity in stock", aliases: ["quantity", "qty", "stock", "opening stock", "in stock"] },
   { key: "minStock", label: "Warn at", aliases: ["min stock", "minstock", "reorder level", "warn at", "low stock"] },
   { key: "expiryDate", label: "Expiry date", aliases: ["expiry", "expiry date", "expires", "best before"] },
@@ -547,6 +550,9 @@ async function downloadTemplate(): Promise<void> {
     { header: "Roll price", key: "rollPrice", width: 12 },
     { header: "Carton quantity", key: "cartonQty", width: 16 },
     { header: "Carton price", key: "cartonPrice", width: 13 },
+    { header: "Other unit name", key: "ownName", width: 16 },
+    { header: "Other unit quantity", key: "ownQty", width: 18 },
+    { header: "Other unit price", key: "ownPrice", width: 15 },
     { header: "Quantity in stock", key: "openingStock", width: 17 },
     { header: "Warn at", key: "minStock", width: 10 },
     { header: "Expiry date", key: "expiryDate", width: 13 },
@@ -587,6 +593,9 @@ async function downloadTemplate(): Promise<void> {
     wholesaleMinQty: "",
     packQty: "",
     packPrice: "",
+    ownName: "Crate",
+    ownQty: 12,
+    ownPrice: 110000,
     openingStock: 8,
     minStock: 2,
     expiryDate: "2027-01-31",
@@ -598,6 +607,7 @@ async function downloadTemplate(): Promise<void> {
   notes.columns = [{ width: 100 }];
   notes.addRow(["One row per product, starting from row 2."]);
   notes.addRow(["Leave a column blank and we'll use the default — prices default to 0."]);
+  notes.addRow(["Other unit: your own way of selling in bulk, like a Bag of 20 or a Crate of 12. Give its name, how many pieces are in one, and the price of one."]);
   notes.addRow(["Prices are plain numbers in naira. No ₦ sign, no commas."]);
   notes.addRow(["Dates go as YYYY-MM-DD, e.g. 2027-01-31."]);
   notes.addRow(["Category and Bought from are created automatically if they're new."]);

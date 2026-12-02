@@ -1,13 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { printReceipt } from "@/lib/printReceipt";
 import { ReceiptSheet } from "@/components/receipt/ReceiptSheet";
 import { type ReceiptDesign, type ReceiptWidth } from "@/lib/receiptDesign";
 import { useRouter } from "next/navigation";
-import { Printer, Ban } from "lucide-react";
+import { Printer, RotateCcw, Undo2 } from "lucide-react";
 
 import { formatNaira } from "@/lib/money";
+import { RETURN_REASONS } from "@/lib/returnReasons";
 import {
   PAYMENT_METHOD_LABELS,
   SALE_STATUS_LABELS,
@@ -32,6 +33,8 @@ export interface SaleDetail {
   balanceKobo: number;
   note: string | null;
   voidedReason: string | null;
+  voidedAt?: string | null;
+  voidedByName?: string | null;
   cashierName: string;
   customer: { id: string; name: string; phone: string | null } | null;
   branch: { name: string; code: string };
@@ -84,6 +87,16 @@ export function SaleDetailClient({
 
   const voided = detail.status !== "COMPLETED";
 
+  // No printing for someone who can't reprint, not even the browser's Ctrl+P.
+  useEffect(() => {
+    if (canReprint) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [canReprint]);
+
   const stamp = useMemo(
     () =>
       new Intl.DateTimeFormat("en-NG", {
@@ -96,6 +109,10 @@ export function SaleDetailClient({
 
   async function doVoid() {
     if (voiding) return;
+    if (reason.trim().length < 3) {
+      setError("Pick or type a reason first.");
+      return;
+    }
     if (!confirming) {
       setConfirming(true);
       return;
@@ -113,7 +130,7 @@ export function SaleDetailClient({
         return;
       }
       const data = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(data.error ?? "Couldn't void this sale. Please try again.");
+      setError(data.error ?? "Couldn't return this receipt. Please try again.");
       setVoiding(false);
       setConfirming(false);
     } catch {
@@ -126,17 +143,21 @@ export function SaleDetailClient({
   return (
     <div className="space-y-4">
       {voided && (
-        <div className="flex items-start gap-3 rounded-xl border border-bad-200 bg-bad-50 p-4">
-          <Ban className="mt-0.5 size-5 shrink-0 text-bad-700" />
+        <div className="flex items-start gap-3 rounded-2xl border border-bad-200 bg-bad-50 p-4">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-white text-bad-700 ring-1 ring-bad-200">
+            <Undo2 className="size-5" />
+          </span>
           <div className="min-w-0">
-            <p className="font-semibold text-bad-700">
-              This sale was {statusLabel(detail.status).toLowerCase()}
+            <p className="font-bold text-bad-700">This receipt was returned</p>
+            <p className="mt-0.5 text-sm text-ink-700">
+              {detail.voidedByName ? <>By <strong>{detail.voidedByName}</strong></> : "Returned"}
+              {detail.voidedAt
+                ? ` on ${new Intl.DateTimeFormat("en-NG", { timeZone: org.timezone, dateStyle: "full", timeStyle: "short" }).format(new Date(detail.voidedAt))}`
+                : ""}
+              {detail.voidedReason ? <> · &ldquo;{detail.voidedReason}&rdquo;</> : null}
             </p>
-            {detail.voidedReason && (
-              <p className="mt-0.5 text-sm text-ink-600">{detail.voidedReason}</p>
-            )}
             <p className="mt-0.5 text-sm text-ink-500">
-              Its stock went back on the shelf and any balance owed was cleared.
+              The goods went back into stock and it no longer counts in sales totals or the cashier&apos;s sales.
             </p>
           </div>
         </div>
@@ -149,7 +170,7 @@ export function SaleDetailClient({
       >
         {/* The artifact: a faithful reprint of the slip */}
         <div>
-          <div id="sale-receipt" className="flex justify-center lg:block">
+          <div id="sale-receipt" className={`flex justify-center lg:block ${canReprint ? "" : "print:hidden"}`}>
             <div
               className={`${settings.receiptWidth === "A4" ? "w-full max-w-[186mm]" : "w-fit"} shadow-[0_6px_20px_rgba(10,20,40,0.12)]`}
             >
@@ -248,50 +269,78 @@ export function SaleDetailClient({
           </dl>
 
           {canVoid && (
-            <div className="card card-pad">
-              <h2 className="text-sm font-semibold text-ink-900">Void this sale</h2>
-              <p className="mt-1 text-sm leading-relaxed text-ink-500">
-                Puts every item back in stock and clears what the customer owed on it. This can&apos;t
-                be undone.
-              </p>
-
-              <label className="mt-3 block">
-                <span className="mb-1 block text-sm font-semibold text-ink-800">
-                  Reason <span className="font-normal text-ink-400">(optional)</span>
+            <div className="card overflow-hidden">
+              <div className="flex items-start gap-3 border-b border-hairline bg-canvas px-4 py-3">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-bad-50 text-bad-700">
+                  <RotateCcw className="size-4" />
                 </span>
-                <textarea
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  className="input min-h-16 resize-y"
-                  placeholder="e.g. rang up the wrong item"
-                  maxLength={300}
-                  disabled={voiding}
-                />
-              </label>
+                <div>
+                  <h2 className="text-sm font-bold text-ink-900">Return this receipt</h2>
+                  <p className="text-sm leading-relaxed text-ink-500">
+                    For a receipt printed by mistake or goods handed back. Every item goes back into stock and the
+                    sale comes off the cashier&apos;s sales and today&apos;s totals.
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-3 p-4">
+                <div>
+                  <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-ink-500">Why?</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {RETURN_REASONS.map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        disabled={voiding}
+                        onClick={() => {
+                          setReason(r);
+                          setError(null);
+                        }}
+                        className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 transition ${
+                          reason === r ? "bg-navy-800 text-white ring-navy-800" : "bg-white text-ink-700 ring-hairline hover:bg-canvas"
+                        }`}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    value={reason}
+                    onChange={(e) => {
+                      setReason(e.target.value);
+                      setError(null);
+                    }}
+                    className="input mt-2"
+                    placeholder="Or type the reason"
+                    maxLength={300}
+                    disabled={voiding}
+                  />
+                </div>
 
-              {error && (
-                <p className="mt-3 rounded-lg bg-bad-50 px-3 py-2 text-sm text-bad-700">{error}</p>
-              )}
+                {error && <p className="rounded-lg bg-bad-50 px-3 py-2 text-sm text-bad-700">{error}</p>}
 
-              <div className="mt-3 flex items-center justify-end gap-2">
-                {confirming && !voiding && (
+                {confirming && !voiding ? (
+                  <p className="rounded-lg bg-brand-50 px-3 py-2 text-sm font-medium text-brand-700">
+                    Sure? {detail.items.length} line{detail.items.length === 1 ? "" : "s"} go back into stock. This
+                    can&apos;t be undone.
+                  </p>
+                ) : null}
+
+                <div className="flex items-center justify-end gap-2">
+                  {confirming && !voiding && (
+                    <button type="button" onClick={() => setConfirming(false)} className="btn btn-outline btn-sm">
+                      Keep the sale
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setConfirming(false)}
-                    className="btn btn-outline btn-sm"
+                    onClick={doVoid}
+                    disabled={voiding}
+                    className="btn btn-sm bg-bad-700 text-white hover:brightness-110 disabled:opacity-60"
                   >
-                    Keep sale
+                    <RotateCcw className="size-4" />
+                    {voiding ? "Returning…" : confirming ? "Yes, return it" : "Return receipt"}
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={doVoid}
-                  disabled={voiding}
-                  className="btn btn-danger btn-sm"
-                >
-                  <Ban className="size-4" />
-                  {voiding ? "Voiding…" : confirming ? "Yes, void sale" : "Void sale"}
-                </button>
+                </div>
               </div>
             </div>
           )}

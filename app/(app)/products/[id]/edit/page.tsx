@@ -1,3 +1,4 @@
+import { extraUnitsOf } from "@/lib/pos";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -86,6 +87,7 @@ export default async function EditProductPage({
         rollPriceKobo: true,
         cartonQty: true,
         cartonPriceKobo: true,
+        extraUnits: true,
         minStock: true,
         trackExpiry: true,
         expiryDate: true,
@@ -147,6 +149,7 @@ export default async function EditProductPage({
           rollPriceKobo: product.rollPriceKobo,
           cartonQty: product.cartonQty,
           cartonPriceKobo: product.cartonPriceKobo,
+          extraUnits: extraUnitsOf(product),
           minStock: product.minStock,
           trackExpiry: product.trackExpiry,
           expiryDate: product.expiryDate ? product.expiryDate.toISOString() : null,

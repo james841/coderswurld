@@ -66,9 +66,29 @@ export async function recordPriceChanges(
     after: PriceSet;
     source: "EDIT" | "IMPORT" | "PURCHASE";
     userName?: string | null;
+    /** The shop's own units (Bag, Crate) before and after, matched by id. */
+    ownBefore?: { id: string; name: string; priceKobo: number }[];
+    ownAfter?: { id: string; name: string; priceKobo: number }[];
   },
 ): Promise<number> {
   const rows: Prisma.PriceChangeCreateManyInput[] = [];
+  if (args.ownAfter) {
+    for (const u of args.ownAfter) {
+      const old = args.ownBefore?.find((b) => b.id === u.id);
+      const oldKobo = old?.priceKobo ?? 0;
+      if (oldKobo === u.priceKobo) continue;
+      rows.push({
+        organizationId: args.organizationId,
+        productId: args.productId,
+        productName: args.productName,
+        kind: `OWN:${u.name}`.slice(0, 40),
+        oldKobo,
+        newKobo: u.priceKobo,
+        source: args.source,
+        userName: args.userName ?? null,
+      });
+    }
+  }
   for (const kind of PRICE_KINDS) {
     const f = FIELD[kind];
     const oldKobo = args.before[f];
@@ -96,4 +116,10 @@ export async function recordPriceChanges(
     });
   }
   return rows.length;
+}
+
+/** "Selling price", "Carton price", "Bag price". */
+export function priceKindLabel(kind: string): string {
+  if (kind.startsWith("OWN:")) return `${kind.slice(4)} price`;
+  return PRICE_KIND_LABEL[kind] ?? kind;
 }

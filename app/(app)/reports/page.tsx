@@ -340,7 +340,7 @@ export default async function ReportsPage({
       ...(canSeeProfit && canSeeExpenses
         ? ([["Net (profit less expenses)", fromKobo(net)]] as [string, number][])
         : []),
-      ["Voided sales", voidedCount],
+      ["Returned receipts", voidedCount],
     ],
     byDay: chart.map((d) => ({ day: d.key, revenue: fromKobo(d.revenue), sales: d.sales })),
     byCashier: canSeeStaff

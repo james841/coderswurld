@@ -12,6 +12,7 @@ import {
   Plus,
 } from "lucide-react";
 
+import { extraUnitsOf } from "@/lib/pos";
 import { formatNaira, parseMoneyInput } from "@/lib/money";
 import { PRODUCT_UNITS } from "@/lib/constants";
 import { useBarcodeScanner } from "../../products/useBarcodeScanner";
@@ -65,10 +66,10 @@ interface LineDraft {
   qty: string;
   /** What ALL of them cost together, as on the invoice (naira, as typed). */
   unitCost: string;
-  /** Pieces in one pack, roll and carton (0 = not sold that way). */
-  sizes: { PACK: number; ROLL: number; CARTON: number };
-  /** Counted in pieces, or in packs/rolls/cartons. */
-  buyAs: "UNIT" | "PACK" | "ROLL" | "CARTON";
+  /** Bigger units this product comes in: pack, carton, or the shop's own (Bag). */
+  options: BuyOption[];
+  /** "UNIT" (pieces) or the key of one of `options`. */
+  buyAs: string;
   /** The cost price on file, to show next to the box. */
   lastCostKobo: number;
   trackExpiry: boolean;
@@ -128,7 +129,7 @@ export function NewPurchaseClient({
           qty: String(n),
           // The whole line's cost: what the last price would make it.
           unitCost: p.costPriceKobo > 0 ? String((p.costPriceKobo * n) / 100) : "",
-          sizes: { PACK: p.packQty ?? 0, ROLL: p.rollQty ?? 0, CARTON: p.cartonQty ?? 0 },
+          options: buyOptionsOf(p),
           buyAs: "UNIT",
           lastCostKobo: p.costPriceKobo,
           trackExpiry: Boolean(p.trackExpiry),
@@ -190,7 +191,7 @@ export function NewPurchaseClient({
           unit: p.unit,
           qty: "1",
           unitCost: "",
-          sizes: { PACK: p.packQty ?? 0, ROLL: p.rollQty ?? 0, CARTON: p.cartonQty ?? 0 },
+          options: buyOptionsOf(p),
           buyAs: "UNIT",
           lastCostKobo: p.costPriceKobo,
           trackExpiry: Boolean(p.trackExpiry),
@@ -722,30 +723,28 @@ function LineRow({
 
       {/* Bought in packs, rolls or cartons? Count those; the pieces and
           the cost of each piece are worked out underneath. */}
-      {(["PACK", "ROLL", "CARTON"] as const).some((u) => line.sizes[u] >= 2) ? (
+      {line.options.length > 0 ? (
         <div className="mt-2 inline-flex flex-wrap rounded-lg border border-hairline bg-canvas p-0.5 text-xs font-semibold">
-          {(["UNIT", "PACK", "ROLL", "CARTON"] as const)
-            .filter((u) => u === "UNIT" || line.sizes[u] >= 2)
-            .map((u) => (
-              <button
-                key={u}
-                type="button"
-                aria-pressed={line.buyAs === u}
-                onClick={() => onChange({ buyAs: u })}
-                className={`rounded-md px-2.5 py-1 transition ${
-                  line.buyAs === u ? "bg-navy-700 text-white" : "text-ink-500 hover:text-ink-900"
-                }`}
-              >
-                {u === "UNIT" ? `In ${line.unit || "pieces"}` : `In ${u.toLowerCase()}s of ${line.sizes[u]}`}
-              </button>
-            ))}
+          {[{ key: "UNIT", name: "", size: 1 }, ...line.options].map((o) => (
+            <button
+              key={o.key}
+              type="button"
+              aria-pressed={line.buyAs === o.key}
+              onClick={() => onChange({ buyAs: o.key })}
+              className={`rounded-md px-2.5 py-1 transition ${
+                line.buyAs === o.key ? "bg-navy-700 text-white" : "text-ink-500 hover:text-ink-900"
+              }`}
+            >
+              {o.key === "UNIT" ? `In ${line.unit || "pieces"}` : `In ${plural(o.name)} of ${o.size}`}
+            </button>
+          ))}
         </div>
       ) : null}
 
       <div className="mt-2 grid grid-cols-2 items-end gap-3 sm:grid-cols-[8rem_12rem_11rem_1fr]">
         <label>
           <span className="mb-1 block text-xs font-semibold text-ink-700">
-            {line.buyAs === "UNIT" ? `Quantity (${line.unit || "pcs"})` : `How many ${line.buyAs.toLowerCase()}s`}
+            {line.buyAs === "UNIT" ? `Quantity (${line.unit || "pcs"})` : `How many ${plural(buyOption(line)?.name ?? "")}`}
           </span>
           <input
             className="input h-10"
@@ -787,7 +786,9 @@ function LineRow({
       <p className="mt-1.5 text-xs text-ink-500">
         {piecesOf(line) > 0 ? (
           <>
-            {line.buyAs !== "UNIT" ? `${fmtNum(qty(line.qty))} ${line.buyAs.toLowerCase()}s × ${line.sizes[line.buyAs]} = ` : ""}
+            {line.buyAs !== "UNIT" && buyOption(line)
+              ? `${fmtNum(qty(line.qty))} ${qty(line.qty) === 1 ? buyOption(line)!.name.toLowerCase() : plural(buyOption(line)!.name)} × ${buyOption(line)!.size} = `
+              : ""}
             <strong className="text-ink-800">
               {fmtNum(piecesOf(line))} {line.unit || "pcs"}
             </strong>{" "}
@@ -900,9 +901,38 @@ function kobo(raw: string): number {
 
 /** Quantity text → positive number, or 0. */
 /** Pieces this line adds to stock: packs, rolls or cartons turned into pieces. */
-function piecesOf(l: { qty: string; buyAs: "UNIT" | "PACK" | "ROLL" | "CARTON"; sizes: { PACK: number; ROLL: number; CARTON: number } }): number {
+function piecesOf(l: { qty: string; buyAs: string; options: BuyOption[] }): number {
   const n = qty(l.qty);
-  return l.buyAs === "UNIT" ? n : Math.round(n * l.sizes[l.buyAs] * 1000) / 1000;
+  const o = buyOption(l);
+  return !o ? n : Math.round(n * o.size * 1000) / 1000;
+}
+
+/** A bigger unit stock can be bought in. */
+interface BuyOption {
+  key: string;
+  name: string;
+  size: number;
+}
+
+function buyOption(l: { buyAs: string; options: BuyOption[] }): BuyOption | undefined {
+  return l.buyAs === "UNIT" ? undefined : l.options.find((o) => o.key === l.buyAs);
+}
+
+/** Pack, roll, carton and the shop's own units (Bag, Crate) of a product. */
+function buyOptionsOf(p: { packQty?: number; rollQty?: number; cartonQty?: number; extraUnits?: unknown }): BuyOption[] {
+  const out: BuyOption[] = [];
+  if ((p.packQty ?? 0) >= 2) out.push({ key: "PACK", name: "Pack", size: p.packQty! });
+  if ((p.rollQty ?? 0) >= 2) out.push({ key: "ROLL", name: "Roll", size: p.rollQty! });
+  if ((p.cartonQty ?? 0) >= 2) out.push({ key: "CARTON", name: "Carton", size: p.cartonQty! });
+  for (const u of extraUnitsOf(p)) out.push({ key: `X:${u.id}`, name: u.name, size: u.qty });
+  return out;
+}
+
+/** "packs", "bags", "boxes". */
+function plural(name: string): string {
+  const base = name.trim().toLowerCase();
+  if (!base || /s$/.test(base)) return base;
+  return /(ch|sh|x)$/.test(base) ? `${base}es` : `${base}s`;
 }
 
 function fmtNum(n: number): string {

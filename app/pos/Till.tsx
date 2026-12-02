@@ -13,6 +13,7 @@ import {
   ChevronRight,
   Keyboard,
   ReceiptText,
+  RotateCcw,
   Users,
   LogOut,
   Minus,
@@ -37,6 +38,9 @@ import {
   sellUnitLabel,
   sellUnitName,
   sellUnitTitle,
+  extraUnitsOf,
+  isSellUnit,
+  type BuiltinSellUnit,
   type SellUnit,
   type PriceType,
   type SaleResult,
@@ -54,6 +58,7 @@ import {
   listRecent,
   listStuck,
   loadCatalog,
+  applyReturned,
   markPrinted,
   markSaleSent,
   markStuck,
@@ -113,6 +118,8 @@ export interface PosBootstrap {
     creditSale: boolean;
     priceOverride: boolean;
     reprint: boolean;
+    /** Admins and managers: return a receipt (goods back in stock). */
+    returnSale?: boolean;
   };
   categories: { id: string; name: string; color: string | null }[];
   settings: {
@@ -153,14 +160,44 @@ function lineKey(productId: string, unit: SellUnit): string {
 /** The till's old two price modes, as sell units. */
 function toSellUnit(mode: SellUnit | PriceMode | undefined): SellUnit {
   if (mode === "WHOLESALE" || mode === "PACK" || mode === "ROLL" || mode === "CARTON") return mode;
+  if (typeof mode === "string" && isSellUnit(mode)) return mode;
   return "UNIT";
 }
 
 /** Short names for the card rail, so four fit side by side: "W/SALE 6", "CTN 24". */
-const UNIT_SHORT: Record<SellUnit, string> = { UNIT: "Unit", WHOLESALE: "W/sale", PACK: "Pack", ROLL: "Roll", CARTON: "Ctn" };
+const UNIT_SHORT: Record<BuiltinSellUnit, string> = { UNIT: "Unit", WHOLESALE: "W/sale", PACK: "Pack", ROLL: "Roll", CARTON: "Ctn" };
+function unitShort(o: { sellUnit: SellUnit; name: string }): string {
+  return o.sellUnit.startsWith("X:") ? o.name : UNIT_SHORT[o.sellUnit as BuiltinSellUnit];
+}
+
+type Tone = { chip: string; on: string; bar: string; cell: string; dot: string };
+/** The shop's own units take turns between these two colours. */
+const OWN_TONES: Tone[] = [
+  {
+    chip: "",
+    on: "bg-warn-700 text-white",
+    bar: "border-l-warn-500",
+    cell: "bg-warn-50/70 hover:bg-warn-100",
+    dot: "bg-warn-500",
+  },
+  {
+    chip: "",
+    on: "bg-sell-700 text-white",
+    bar: "border-l-sell-500",
+    cell: "bg-sell-50/70 hover:bg-sell-100",
+    dot: "bg-sell-500",
+  },
+];
+function unitTone(sellUnit: SellUnit, product?: { extraUnits?: unknown }): Tone {
+  if (sellUnit.startsWith("X:")) {
+    const i = product ? extraUnitsOf(product).findIndex((u) => `X:${u.id}` === sellUnit) : 0;
+    return OWN_TONES[Math.max(0, i) % OWN_TONES.length];
+  }
+  return UNIT_TONE[sellUnit as BuiltinSellUnit];
+}
 
 /** Colours per way of selling, so a glance tells a carton line from a unit line. */
-const UNIT_TONE: Record<SellUnit, { chip: string; on: string; bar: string; cell: string; dot: string }> = {
+const UNIT_TONE: Record<BuiltinSellUnit, Tone> = {
   UNIT: { chip: "", on: "bg-navy-700 text-white", bar: "border-l-navy-600", cell: "", dot: "bg-navy-600" },
   WHOLESALE: {
     chip: "border-brand-200 bg-brand-50 text-brand-800 hover:border-brand-500 hover:bg-brand-100",
@@ -231,6 +268,8 @@ interface ResolvedLine {
   unitPriceKobo: number;
   priceType: PriceType;
   sellUnit: SellUnit;
+  /** The shop's own name for it ("Bag"), when it's one they made. */
+  ownName: string | null;
   /** Units in one of what's being sold. */
   size: number;
   /** Single units leaving stock for this line. */
@@ -422,6 +461,7 @@ export default function Till({
     localId: string;
     mode: "sale" | "view";
     printedAt: string | null;
+    returned: { at: string | null; by: string | null } | null;
   } | null>(null);
   const [mySalesOpen, setMySalesOpen] = useState(false);
   const [reloading, setReloading] = useState(false);
@@ -862,6 +902,7 @@ export default function Till({
         unitPriceKobo: option.priceKobo,
         priceType: (option.sellUnit === "WHOLESALE" ? "WHOLESALE" : "RETAIL") as PriceType,
         sellUnit: option.sellUnit,
+        ownName: option.sellUnit.startsWith("X:") ? option.name : null,
         size: option.size,
         units,
         lineTotalKobo,
@@ -1167,7 +1208,7 @@ export default function Till({
       items: resolved.map((r) => ({
         name: r.line.product.name,
         // "10 wholesale (6 pcs)", "2 pack (12 pcs)", "3 pcs".
-        unit: sellUnitLabel(r.sellUnit, r.size, r.line.product.unit || "pcs"),
+        unit: sellUnitLabel(r.sellUnit, r.size, r.line.product.unit || "pcs", r.ownName),
         quantity: r.line.quantity,
         unitPriceKobo: r.unitPriceKobo,
         lineTotalKobo: r.lineTotalKobo,
@@ -1253,7 +1294,7 @@ export default function Till({
         });
         const done = buildReceipt(result.sale, false);
         await rememberSale(db, summarise(localId, done, false, cashier.id));
-        setReceiptMeta({ localId, mode: "sale", printedAt: null });
+        setReceiptMeta({ localId, mode: "sale", printedAt: null, returned: null });
         setReceipt(done);
         setPayOpen(false);
         setSubmitting(false);
@@ -1299,7 +1340,7 @@ export default function Till({
             true,
         );
         await rememberSale(db, summarise(localId, queuedReceipt, true, cashier.id));
-        setReceiptMeta({ localId, mode: "sale", printedAt: null });
+        setReceiptMeta({ localId, mode: "sale", printedAt: null, returned: null });
         setReceipt(queuedReceipt);
         setPayOpen(false);
         setSubmitting(false);
@@ -1867,7 +1908,12 @@ export default function Till({
           timezone={org.timezone}
           load={loadRecent}
           onOpen={(sale) => {
-            setReceiptMeta({ localId: sale.localId, mode: "view", printedAt: sale.printedAt ?? null });
+            setReceiptMeta({
+              localId: sale.localId,
+              mode: "view",
+              printedAt: sale.printedAt ?? null,
+              returned: sale.returnedAt ? { at: sale.returnedAt, by: sale.returnedBy ?? null } : null,
+            });
             setReceipt(sale.receipt ?? receiptFromSummary(sale));
           }}
           onClose={() => {
@@ -1887,6 +1933,36 @@ export default function Till({
           mode={receiptMeta?.mode ?? "sale"}
           printedAt={receiptMeta?.printedAt ?? null}
           canReprint={permissions.reprint}
+          canReturn={Boolean(permissions.returnSale)}
+          returned={receiptMeta?.returned ?? null}
+          onReturn={async (reason) => {
+            if (!receiptMeta) return "Nothing to return.";
+            if (typeof navigator !== "undefined" && !navigator.onLine) {
+              return "Returning a receipt needs the internet, so the stock is updated everywhere. Try again when you're back online.";
+            }
+            try {
+              const res = await fetch("/api/pos/return", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ localId: receiptMeta.localId, reason }),
+              });
+              const body = (await res.json().catch(() => ({}))) as {
+                error?: string;
+                returned?: { voidedAt: string; voidedByName: string };
+              };
+              if (!res.ok) return body.error ?? "Couldn't return this receipt. Try again.";
+              const at = body.returned?.voidedAt ?? new Date().toISOString();
+              const by = body.returned?.voidedByName ?? cashier.name;
+              if (dbRef.current) await applyReturned(dbRef.current, [{ localId: receiptMeta.localId, at, by }]);
+              setReceiptMeta({ ...receiptMeta, returned: { at, by } });
+              flashMessage("Receipt returned. The goods are back in stock.");
+              // Pull the new stock figures straight away.
+              void syncNowRef.current().catch(() => {});
+              return null;
+            } catch {
+              return "Couldn't reach the server. Check the internet and try again.";
+            }
+          }}
           onPrinted={() => {
             const db = dbRef.current;
             if (db && receiptMeta) void markPrinted(db, receiptMeta.localId);
@@ -1959,8 +2035,8 @@ export default function Till({
           </div>
           <div className="mt-2 flex items-center justify-between gap-2">
             <p className="text-[11px] leading-snug text-ink-500">
-              Tap a product for one piece, or its <strong className="text-brand-800">wholesale</strong>,{" "}
-              <strong className="text-good-700">pack</strong>, roll or carton box underneath.
+              Tap a product for one piece, or the <strong className="text-brand-800">wholesale</strong>,{" "}
+              <strong className="text-good-700">pack</strong>, bag or carton box underneath it.
             </p>
             {waiting > 0 && (
               <span className="rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-800">
@@ -2332,7 +2408,11 @@ function ProductTile({
         <div
           className={`mt-auto grid gap-px overflow-hidden rounded-b-2xl border-t border-hairline bg-hairline ${
             // Four sit as a tidy 2 × 2; up to three share one row.
-            bulk.length === 1 ? "grid-cols-1" : bulk.length === 3 ? "grid-cols-3" : "grid-cols-2"
+            bulk.length === 1
+              ? "grid-cols-1"
+              : bulk.length === 3 || bulk.length === 5 || bulk.length === 6 || bulk.length === 9
+                ? "grid-cols-3"
+                : "grid-cols-2"
           }`}
         >
           {bulk.map((o) => (
@@ -2341,13 +2421,13 @@ function ProductTile({
               type="button"
               onClick={() => onPick(product, o.sellUnit)}
               disabled={out}
-              className={`flex min-w-0 flex-col items-center px-1 py-1.5 text-center transition active:scale-[0.96] disabled:cursor-not-allowed ${UNIT_TONE[o.sellUnit].cell}`}
-              aria-label={`Add ${product.name} by the ${sellUnitName(o.sellUnit)}, ${o.size} ${unit} for ${formatNaira(o.priceKobo)}`}
-              title={`One ${sellUnitName(o.sellUnit)} = ${o.size} ${unit} (${formatNaira(Math.round(o.priceKobo / o.size))} each)`}
+              className={`flex min-w-0 flex-col items-center px-1 py-1.5 text-center transition active:scale-[0.96] disabled:cursor-not-allowed ${unitTone(o.sellUnit, product).cell}`}
+              aria-label={`Add ${product.name} by the ${sellUnitName(o.sellUnit, 1, o.sellUnit.startsWith("X:") ? o.name : null)}, ${o.size} ${unit} for ${formatNaira(o.priceKobo)}`}
+              title={`One ${sellUnitName(o.sellUnit, 1, o.sellUnit.startsWith("X:") ? o.name : null)} = ${o.size} ${unit} (${formatNaira(Math.round(o.priceKobo / o.size))} each)`}
             >
               <span className="flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wide text-ink-500">
-                <span className={`size-1.5 shrink-0 rounded-full ${UNIT_TONE[o.sellUnit].dot}`} aria-hidden />
-                {UNIT_SHORT[o.sellUnit]}
+                <span className={`size-1.5 shrink-0 rounded-full ${unitTone(o.sellUnit, product).dot}`} aria-hidden />
+                <span className="max-w-[5.5rem] truncate">{unitShort(o)}</span>
                 <span className="tabular-nums text-ink-700">{o.size}</span>
               </span>
               <span className="text-[12.5px] font-extrabold leading-tight tabular-nums text-ink-950">
@@ -2388,8 +2468,8 @@ function CartRow({
   // How it's sold (unit, wholesale, pack, roll, carton) is chosen on the
   // product card. The cart line only says what it is, plainly: no switches
   // here to tap by mistake.
-  const { line, lineTotalKobo, over, available, sellUnit, size, units, unitPriceKobo } = resolved;
-  const chosen = sellUnit;
+  const { line, lineTotalKobo, over, available, sellUnit, size, units, unitPriceKobo, ownName } = resolved;
+  const tone = unitTone(sellUnit, line.product);
   const bulk = sellUnit !== "UNIT";
   // What the cashier is typing. Kept apart from the real quantity so clearing
   // the box to type a new number doesn't delete the item halfway through.
@@ -2406,7 +2486,7 @@ function CartRow({
   return (
     <li
       className={`border-l-4 px-3.5 py-2 transition-colors duration-700 ${
-        UNIT_TONE[chosen].bar
+        tone.bar
       } ${highlight ? "bg-navy-50" : over ? "bg-bad-50" : ""}`}
     >
       <div className="flex items-start gap-3">
@@ -2419,13 +2499,13 @@ function CartRow({
           <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-600">
             {bulk ? (
               <span
-                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-black uppercase tracking-wide ${UNIT_TONE[sellUnit].on}`}
+                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-black uppercase tracking-wide ${tone.on}`}
               >
-                {sellUnitTitle(sellUnit)} of {size}
+                {sellUnitTitle(sellUnit, ownName)} of {size}
               </span>
             ) : null}
             <span className="tabular-nums">
-              {formatNaira(unitPriceKobo)} each{bulk ? ` ${sellUnitName(sellUnit)}` : ""}
+              {formatNaira(unitPriceKobo)} each{bulk ? ` ${sellUnitName(sellUnit, 1, ownName)}` : ""}
             </span>
             {bulk ? (
               <span className="tabular-nums">
@@ -2492,7 +2572,7 @@ function CartRow({
           </button>
         </div>
         <span className="text-sm font-semibold text-ink-500">
-          {sellUnit === "UNIT" ? unit : sellUnitName(sellUnit, line.quantity)}
+          {sellUnit === "UNIT" ? unit : sellUnitName(sellUnit, line.quantity, ownName)}
         </span>
         <span className="ml-auto text-lg font-extrabold tabular-nums text-ink-950">
           {formatNaira(lineTotalKobo)}
@@ -2693,6 +2773,7 @@ function MySalesPanel({
 }) {
   const [all, setAll] = useState<RecentSale[] | null>(null);
   const [everyone, setEveryone] = useState(false);
+  const [showReturned, setShowReturned] = useState(false);
   const [day, setDay] = useState<string | null>(null);
   const [q, setQ] = useState("");
 
@@ -2740,17 +2821,24 @@ function MySalesPanel({
   }, [mine, dayKey, today]);
   const shownDay = day ?? today;
 
+  const onDay = useMemo(
+    () => mine.filter((r) => dayKey.format(new Date(r.soldAt)) === shownDay),
+    [mine, dayKey, shownDay],
+  );
+  // A returned receipt is no longer a sale: it leaves the list and the totals.
+  const returnedCount = onDay.filter((r) => r.returnedAt).length;
+  const listReturned = showReturned && seeEveryone;
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return mine.filter((r) => {
-      if (dayKey.format(new Date(r.soldAt)) !== shownDay) return false;
+    return onDay.filter((r) => {
+      if (Boolean(r.returnedAt) !== listReturned) return false;
       if (!needle) return true;
       return (
         (r.receiptNo ?? "").toLowerCase().includes(needle) ||
         r.items.some((i) => i.name.toLowerCase().includes(needle))
       );
     });
-  }, [mine, shownDay, q, dayKey]);
+  }, [onDay, q, listReturned]);
 
   const total = rows.reduce((n, r) => n + r.totalKobo, 0);
   const byMethod = new Map<string, number>();
@@ -2790,7 +2878,9 @@ function MySalesPanel({
               <p className="tabular text-2xl font-extrabold">{formatNaira(total)}</p>
             </div>
             <div className="rounded-2xl bg-white/10 px-3 py-2 ring-1 ring-white/10">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-white/65">Sales</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-white/65">
+                {listReturned ? "Returned" : "Sales"}
+              </p>
               <p className="tabular text-2xl font-extrabold">{rows.length}</p>
             </div>
           </div>
@@ -2829,6 +2919,18 @@ function MySalesPanel({
                 autoFocus
               />
             </label>
+            {seeEveryone && (returnedCount > 0 || listReturned) ? (
+              <button
+                type="button"
+                onClick={() => setShowReturned((v) => !v)}
+                aria-pressed={listReturned}
+                className={`btn btn-sm h-10 shrink-0 ${listReturned ? "bg-bad-700 text-white" : "btn-outline text-bad-700"}`}
+                title="Receipts returned on this day"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden />
+                Returned {returnedCount}
+              </button>
+            ) : null}
             {seeEveryone ? (
               <button
                 type="button"
@@ -2882,7 +2984,11 @@ function MySalesPanel({
                               Offline
                             </span>
                           ) : null}
-                          {printed ? (
+                          {r.returnedAt ? (
+                            <span className="shrink-0 rounded bg-bad-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-bad-700">
+                              Returned
+                            </span>
+                          ) : printed ? (
                             <span className="shrink-0 rounded bg-ink-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-ink-600">
                               Printed
                             </span>
@@ -2894,7 +3000,11 @@ function MySalesPanel({
                         </span>
                       </span>
                       <span className="shrink-0 text-right">
-                        <span className="tabular block text-base font-extrabold text-ink-950">{formatNaira(r.totalKobo)}</span>
+                        <span
+                          className={`tabular block text-base font-extrabold ${r.returnedAt ? "text-ink-400 line-through" : "text-ink-950"}`}
+                        >
+                          {formatNaira(r.totalKobo)}
+                        </span>
                         <span className="block text-xs text-ink-500">{PAY_SHORT[r.paymentMethod] ?? r.paymentMethod}</span>
                       </span>
                       <ChevronRight className="h-4 w-4 shrink-0 text-ink-300" aria-hidden />

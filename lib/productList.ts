@@ -49,6 +49,7 @@ export interface ProductListItem {
   rollPriceKobo: number;
   cartonQty: number;
   cartonPriceKobo: number;
+  extraUnits: unknown;
   priceChangedAt: Date | null;
   /** Present only when the caller holds PRODUCTS_COST_VIEW. */
   costPriceKobo?: number;
@@ -152,6 +153,7 @@ export async function listProducts(args: {
         rollPriceKobo: true,
         cartonQty: true,
         cartonPriceKobo: true,
+        extraUnits: true,
         priceChangedAt: true,
         minStock: true,
         trackExpiry: true,
