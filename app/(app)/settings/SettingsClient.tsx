@@ -413,13 +413,10 @@ export function SettingsClient({
                 description="So every debt has a name and a phone number on it."
                 disabled={ro}
               />
-              <Toggle
-                checked={values.allowNegativeStock}
-                onChange={(v) => set("allowNegativeStock", v)}
-                label="Allow selling an item that shows zero stock"
-                description="Best left off. Turn on only if your stock count is behind and the shelf has goods the system doesn't know about. Your stock figures can go below zero while this is on."
-                disabled={ro}
-              />
+              <p className="rounded-xl bg-canvas px-3 py-2.5 text-sm text-ink-600 ring-1 ring-hairline">
+                The till never sells more than what is in stock. If the shelf has goods the system
+                doesn&apos;t know about, recount or adjust them on the Stock page first.
+              </p>
             </div>
           </SectionCard>
         ) : null}

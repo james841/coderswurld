@@ -8,6 +8,7 @@ import { type ReceiptDesign, type ReceiptWidth } from "@/lib/receiptDesign";
 import { InstallAppButton } from "@/components/InstallAppButton";
 import { useRouter } from "next/navigation";
 import {
+  Ban,
   ChevronLeft,
   ChevronRight,
   Keyboard,
@@ -429,6 +430,9 @@ export default function Till({
   const lookNowRef = useRef<() => Promise<void>>(async () => {});
   const [cartOpen, setCartOpen] = useState(false); // small-screen cart sheet
   const [flash, setFlash] = useState<string | null>(null);
+  // A clear stop when a sale would take more than is in stock.
+  const [stockAlert, setStockAlert] = useState<{ title: string; body: string } | null>(null);
+  const stockAlertTimer = useRef<number | null>(null);
 
   const dbRef = useRef<ReturnType<typeof getPosDb> | null>(null);
   const deviceIdRef = useRef<string>("");
@@ -864,12 +868,10 @@ export default function Till({
         available,
         // One product can be on several lines (units, lots, packs), so check
         // the stock against all of them together, not each line alone.
-        over:
-          !settings.allowNegativeStock &&
-          (perProduct.get(product.id) ?? 0) > available,
+        over: (perProduct.get(product.id) ?? 0) > available,
       };
     });
-  }, [cart, productsById, settings.allowNegativeStock, stock]);
+  }, [cart, productsById, stock]);
 
   const totals = useMemo(() => {
     return computeTotals(
@@ -906,6 +908,45 @@ export default function Till({
   }, [resolved]);
   const stockBlocked = resolved.some((r) => r.over);
 
+  // ── Stock guard: never more than is on the shelf ────────────────────────────
+  const showStockAlert = useCallback((title: string, body: string) => {
+    setStockAlert({ title, body });
+    if (stockAlertTimer.current) window.clearTimeout(stockAlertTimer.current);
+    stockAlertTimer.current = window.setTimeout(() => setStockAlert(null), 6000);
+  }, []);
+
+  /**
+   * Would this basket take more of a product than is in stock? Returns a
+   * message to show, or null if it's fine. Counts every line of the product
+   * (single pieces, packs, lots) together, in pieces.
+   */
+  const checkStock = useCallback(
+    (lines: CartLine[], productId: string): { title: string; body: string } | null => {
+      const product = productsById.get(productId) ?? lines.find((l) => l.product.id === productId)?.product;
+      if (!product) return null;
+      let want = 0;
+      for (const l of lines) {
+        if (l.product.id !== productId) continue;
+        const option = sellOption(product, toSellUnit(l.sellUnit)) ?? sellOption(product, "UNIT")!;
+        want = round3(want + l.quantity * option.size);
+      }
+      const have = Math.max(0, stock.get(productId) ?? 0);
+      if (want <= have) return null;
+      const unit = product.unit || "pcs";
+      if (have <= 0) {
+        return {
+          title: `${product.name} is out of stock`,
+          body: "It can't be sold until stock is received or recounted. Ask a manager to check the shelf.",
+        };
+      }
+      return {
+        title: `Only ${fmtQty(have)} ${unit} of ${product.name} left`,
+        body: `This sale needs ${fmtQty(want)} ${unit}. You can't sell more than what is in stock. Reduce the quantity.`,
+      };
+    },
+    [productsById, stock],
+  );
+
   // ── Cart operations ─────────────────────────────────────────────────────────
   const addToCart = useCallback(
     (
@@ -916,6 +957,19 @@ export default function Till({
       // Sold the way asked, if the product is sold that way; otherwise by the unit.
       const realUnit: SellUnit = sellOption(product, toSellUnit(mode))?.sellUnit ?? "UNIT";
       const key = lineKey(product.id, realUnit);
+      // What the basket would be after this, checked against stock first.
+      const existing = cart.find((l) => l.key === key);
+      const nextLines: CartLine[] = existing
+        ? cart.map((l) => (l.key === key ? { ...l, quantity: round3(l.quantity + qty) } : l))
+        : [
+            ...cart,
+            { key, product, quantity: qty, discountKobo: 0, sellUnit: realUnit, priceMode: realUnit === "WHOLESALE" ? "WHOLESALE" : "RETAIL" },
+          ];
+      const problem = checkStock(nextLines, product.id);
+      if (problem) {
+        showStockAlert(problem.title, problem.body);
+        return;
+      }
       updateActive((t) => {
         // Tapping "wholesale" again adds another lot to the SAME line:
         // "Dettol, 10 wholesale", never ten separate Dettol lines.
@@ -947,12 +1001,21 @@ export default function Till({
         flashMessage(`${product.name}: the stock on record is expired. Check the pack before you sell it.`);
       }
     },
-    [updateActive, settings.defaultPriceMode, flashMessage],
+    [updateActive, settings.defaultPriceMode, flashMessage, cart, checkStock, showStockAlert],
   );
 
 
   const setQty = useCallback(
     (key: string, qty: number) => {
+      const line = cart.find((l) => l.key === key);
+      if (line && qty > line.quantity) {
+        const nextLines = cart.map((l) => (l.key === key ? { ...l, quantity: round3(qty) } : l));
+        const problem = checkStock(nextLines, line.product.id);
+        if (problem) {
+          showStockAlert(problem.title, problem.body);
+          return;
+        }
+      }
       updateActive((t) => ({
         ...t,
         cart:
@@ -963,7 +1026,7 @@ export default function Till({
               ),
       }));
     },
-    [updateActive],
+    [updateActive, cart, checkStock, showStockAlert],
   );
 
   const removeLine = useCallback(
@@ -1672,7 +1735,7 @@ export default function Till({
                         product={p}
                         available={stock.get(p.id) ?? 0}
                         inCart={inCart.get(p.id) ?? 0}
-                        allowNegative={settings.allowNegativeStock}
+                        allowNegative={false}
                         onPick={pickProduct}
                       />
                     ))}
@@ -1740,6 +1803,31 @@ export default function Till({
               </button>
             </div>
             {renderCartPanel(true)}
+          </div>
+        )}
+
+        {stockAlert && (
+          <div className="fixed inset-x-0 top-20 z-40 flex justify-center px-3" role="alert">
+            <div className="animate-slide-up flex w-full max-w-md items-start gap-3 rounded-2xl bg-white p-4 shadow-2xl ring-2 ring-bad-500">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-bad-50 text-bad-700">
+                <Ban className="h-5 w-5" aria-hidden />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-base font-extrabold text-bad-700">{stockAlert.title}</p>
+                <p className="mt-0.5 text-sm text-ink-700">{stockAlert.body}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setStockAlert(null);
+                  focusScan();
+                }}
+                className="rounded-full p-1 text-ink-400 hover:bg-ink-100 hover:text-ink-700"
+                aria-label="Close"
+              >
+                <X className="h-5 w-5" aria-hidden />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1999,8 +2087,8 @@ export default function Till({
 
           {stockBlocked && (
             <p className="mt-2 text-xs font-medium text-bad-700">
-              Not enough stock for one or more items. Reduce the quantity,
-              receive stock, or allow selling at zero stock in Settings.
+              Not enough stock for one or more items. Reduce the quantity
+              or remove the item. Lines in red are over what is in stock.
             </p>
           )}
 

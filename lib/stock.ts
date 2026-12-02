@@ -29,7 +29,11 @@ import { prisma } from "./db";
 
 export class StockError extends Error {
   readonly status = 400;
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** What was on hand when the move was refused, if known. */
+    readonly onHand?: number,
+  ) {
     super(message);
     this.name = "StockError";
   }
@@ -108,6 +112,7 @@ export async function applyMovement(
     throw new StockError(
       `Not enough stock: this would leave ${Math.abs(next)} below zero. ` +
         `Only ${current} on hand.`,
+      current,
     );
   }
 

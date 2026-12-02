@@ -6,7 +6,7 @@ import { requireTenantApi } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
 import { PERMISSIONS } from "@/lib/constants";
 import { nextReceiptNumber } from "@/lib/sequence";
-import { applyMovement } from "@/lib/stock";
+import { applyMovement, StockError } from "@/lib/stock";
 import {
   computeTotals,
   sellOption,
@@ -76,14 +76,12 @@ export async function POST(request: Request) {
     const settings = await prisma.orgSettings.findUnique({
       where: { organizationId: orgId },
       select: {
-        allowNegativeStock: true,
         requireCustomerForCredit: true,
         vatEnabled: true,
         vatBasisPoints: true,
         vatInclusive: true,
       },
     });
-    const allowNegativeStock = settings?.allowNegativeStock ?? false;
     const requireCustomerForCredit = settings?.requireCustomerForCredit ?? true;
 
     // ── Load the products this sale touches, scoped to the org ──────────────
@@ -374,10 +372,20 @@ export async function POST(request: Request) {
             // An offline sale already left the shop with the customer. If other
             // tills sold the same stock meanwhile, the level goes below zero and
             // shows up for a recount, rather than the sale being refused.
-            allowNegative: allowNegativeStock || data.queued === true,
+            // A sale made at the till never takes more than is in stock. The
+            // one exception: a sale saved offline already left the shop with
+            // the customer (money taken), so it is recorded, not refused.
+            allowNegative: data.queued === true,
             onExpiredTaken: (q) => expiredSold.push({ id: l.product.id, name: l.product.name, qty: q }),
           },
-        );
+        ).catch((error: unknown) => {
+          if (error instanceof StockError) {
+            throw new StockError(
+              `${l.product.name}: not enough stock. Only ${error.onHand ?? 0} left, and this sale needs ${l.units}. Reduce the quantity.`,
+            );
+          }
+          throw error;
+        });
         stock.push({ p: l.product.id, q: balance });
       }
 
