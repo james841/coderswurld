@@ -1,3 +1,4 @@
+import type { ReceiptData } from "./Receipt";
 import Dexie, { type Table } from "dexie";
 
 import { fetchWithTimeout } from "@/lib/net";
@@ -63,6 +64,14 @@ export interface RecentSale {
   items: { name: string; quantity: number; unit: string; lineTotalKobo: number }[];
   /** Still waiting to reach the server. */
   offline: boolean;
+  /** Who made the sale (older records only have the name). */
+  cashierId?: string;
+  /** The whole receipt, so it can be opened again on this till, even offline. */
+  receipt?: ReceiptData;
+  /** When the receipt was first printed on this till. Cashiers print once. */
+  printedAt?: string | null;
+  /** How many times it has been printed here. */
+  printCount?: number;
 }
 
 /** How many recent sales each device keeps. */
@@ -119,9 +128,39 @@ export async function rememberSale(db: PosDexie, sale: RecentSale): Promise<void
 /** An offline sale reached the server: give it its real receipt number. */
 export async function markSaleSent(db: PosDexie, localId: string, receiptNo: string): Promise<void> {
   try {
-    await db.recent.update(localId, { receiptNo, offline: false });
+    const row = await db.recent.get(localId);
+    await db.recent.update(localId, {
+      receiptNo,
+      offline: false,
+      ...(row?.receipt ? { receipt: { ...row.receipt, receiptNo, offline: false } } : {}),
+    });
   } catch {
     /* not kept here, nothing to update */
+  }
+}
+
+/** This till's sales, newest first. Empty if storage is blocked. */
+export async function listRecent(db: PosDexie): Promise<RecentSale[]> {
+  try {
+    return await db.recent.orderBy("soldAt").reverse().limit(RECENT_KEEP).toArray();
+  } catch {
+    return [];
+  }
+}
+
+/** Note that a receipt was printed. Returns the updated record. */
+export async function markPrinted(db: PosDexie, localId: string): Promise<RecentSale | undefined> {
+  try {
+    const row = await db.recent.get(localId);
+    if (!row) return undefined;
+    const next = {
+      printedAt: row.printedAt ?? new Date().toISOString(),
+      printCount: (row.printCount ?? 0) + 1,
+    };
+    await db.recent.update(localId, next);
+    return { ...row, ...next };
+  } catch {
+    return undefined;
   }
 }
 

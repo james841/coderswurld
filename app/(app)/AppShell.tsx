@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import {
   Boxes,
   CalendarClock,
+  History,
   ChevronDown,
   FolderOpen,
   LayoutDashboard,
@@ -96,6 +97,7 @@ const NAV: NavGroup[] = [
     items: [
       { href: "/products", label: "Products", icon: Package, permission: PERMISSIONS.PRODUCTS_VIEW },
       { href: "/stock", label: "Stock", icon: Boxes, permission: PERMISSIONS.STOCK_VIEW },
+      { href: "/stock/changes", label: "Stock changes", icon: History, permission: PERMISSIONS.STOCK_ADJUST },
       { href: "/stock/expiry", label: "Expiry", icon: CalendarClock, permission: PERMISSIONS.STOCK_VIEW },
       { href: "/suppliers", label: "Suppliers", icon: Truck, permission: PERMISSIONS.SUPPLIERS_VIEW },
       {

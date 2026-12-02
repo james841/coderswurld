@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Keyboard,
+  ReceiptText,
   Users,
   LogOut,
   Minus,
@@ -49,8 +50,10 @@ import {
   getDeviceId,
   getPosDb,
   listQueued,
+  listRecent,
   listStuck,
   loadCatalog,
+  markPrinted,
   markSaleSent,
   markStuck,
   queueCount,
@@ -58,13 +61,18 @@ import {
   retryStuck,
   runSync,
   type QueuedSale,
+  type RecentSale,
   type StoredProduct,
 } from "./catalog";
 
 /** The short record of a sale this device keeps for the Offline view. */
-function summarise(localId: string, r: ReceiptData, offline: boolean) {
+function summarise(localId: string, r: ReceiptData, offline: boolean, cashierId: string): RecentSale {
   return {
     localId,
+    cashierId,
+    receipt: r,
+    printedAt: null,
+    printCount: 0,
     soldAt: r.soldAt,
     receiptNo: r.receiptNo,
     cashierName: r.cashierName,
@@ -289,6 +297,7 @@ export default function Till({
       }
     };
     void refresh();
+    lookNowRef.current = refresh;
     const timer = window.setInterval(refresh, 2 * 60_000);
     const onShow = () => {
       if (!document.hidden) void refresh();
@@ -406,6 +415,18 @@ export default function Till({
   const [submitting, setSubmitting] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+  // Which saved sale the open receipt belongs to, how it was opened, and
+  // whether it was printed before. Cashiers print each receipt once.
+  const [receiptMeta, setReceiptMeta] = useState<{
+    localId: string;
+    mode: "sale" | "view";
+    printedAt: string | null;
+  } | null>(null);
+  const [mySalesOpen, setMySalesOpen] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  // Set by the sync loop and the receipt-look loop, so the Reload button can run them now.
+  const syncNowRef = useRef<() => Promise<void>>(async () => {});
+  const lookNowRef = useRef<() => Promise<void>>(async () => {});
   const [cartOpen, setCartOpen] = useState(false); // small-screen cart sheet
   const [flash, setFlash] = useState<string | null>(null);
 
@@ -424,6 +445,32 @@ export default function Till({
       2200,
     );
   }, []);
+
+  const loadRecent = useCallback(
+    () => (dbRef.current ? listRecent(dbRef.current) : Promise.resolve([] as RecentSale[])),
+    [],
+  );
+
+  // ── Reload: pull new products, prices and the receipt look now ─────────────
+  const reloadTill = useCallback(async () => {
+    if (reloading) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      flashMessage("You're offline. Reload needs the internet.");
+      return;
+    }
+    setReloading(true);
+    try {
+      await Promise.all([syncNowRef.current(), lookNowRef.current()]);
+      // New categories and settings come with the page itself.
+      router.refresh();
+      flashMessage("Till is up to date");
+    } catch {
+      flashMessage("Couldn't reload. Check the internet and try again.");
+    } finally {
+      setReloading(false);
+      focusScan();
+    }
+  }, [reloading, flashMessage, router, focusScan]);
 
   // ── Boot: load from IndexedDB (instant), then catch up with a sync ──────────
   useEffect(() => {
@@ -593,6 +640,7 @@ export default function Till({
     // One sync at a time: on a slow line a new one every 20 seconds would pile
     // up stuck requests and use up the browser's connections to the site.
     let running = false;
+    let lastOk = true;
     const tick = async () => {
       if (stopped || running || (typeof navigator !== "undefined" && !navigator.onLine))
         return;
@@ -613,7 +661,9 @@ export default function Till({
           setSyncError(null);
           setSignInNeeded(false);
         }
+        lastOk = true;
       } catch (error) {
+        lastOk = false;
         if (!stopped) {
           const signedOut = error instanceof SignInNeeded || (error instanceof Error && error.message.includes("(401)"));
           setSignInNeeded(signedOut);
@@ -626,6 +676,12 @@ export default function Till({
       }
     };
 
+    syncNowRef.current = async () => {
+      // Wait for a sync already running, then run a fresh one.
+      for (let i = 0; running && i < 60; i++) await new Promise((r) => setTimeout(r, 250));
+      await tick();
+      if (!lastOk) throw new Error("sync failed");
+    };
     const id = window.setInterval(tick, 20000);
     const onFocus = () => void tick();
     const onOnline = () => {
@@ -653,13 +709,13 @@ export default function Till({
   // actually typing in, nor from an open dialog.
   useEffect(() => {
     const id = window.setInterval(() => {
-      if (payOpen || receipt || cartOpen) return;
+      if (payOpen || receipt || cartOpen || mySalesOpen) return;
       const active = document.activeElement;
       if (active && active !== document.body) return;
       scanRef.current?.focus();
     }, 600);
     return () => window.clearInterval(id);
-  }, [payOpen, receipt, cartOpen]);
+  }, [payOpen, receipt, cartOpen, mySalesOpen]);
 
   // ── Keyboard: Esc closes, F2 next customer, F8 charge ──────────────────────
   // Function keys because a scanner never sends them, so a scan can't trigger
@@ -672,6 +728,7 @@ export default function Till({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (receipt) setReceipt(null);
+        else if (mySalesOpen) setMySalesOpen(false);
         else if (payOpen) setPayOpen(false);
         else if (cartOpen) setCartOpen(false);
         return;
@@ -680,6 +737,11 @@ export default function Till({
       if (e.key === "F3") {
         e.preventDefault();
         setShowAllTickets((v) => !v);
+        return;
+      }
+      if (e.key === "F4") {
+        e.preventDefault();
+        setMySalesOpen((v) => !v);
         return;
       }
       if (e.key === "F2") {
@@ -692,7 +754,7 @@ export default function Till({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [receipt, payOpen, cartOpen]);
+  }, [receipt, payOpen, cartOpen, mySalesOpen]);
 
   // ── Lookup indexes for the scanner ──────────────────────────────────────────
   const byBarcode = useMemo(() => {
@@ -1127,8 +1189,9 @@ export default function Till({
           return m;
         });
         const done = buildReceipt(result.sale, false);
+        await rememberSale(db, summarise(localId, done, false, cashier.id));
+        setReceiptMeta({ localId, mode: "sale", printedAt: null });
         setReceipt(done);
-        void rememberSale(db, summarise(localId, done, false));
         setPayOpen(false);
         setSubmitting(false);
         closeTicket(saleTicketId);
@@ -1172,8 +1235,9 @@ export default function Till({
             },
             true,
         );
+        await rememberSale(db, summarise(localId, queuedReceipt, true, cashier.id));
+        setReceiptMeta({ localId, mode: "sale", printedAt: null });
         setReceipt(queuedReceipt);
-        void rememberSale(db, summarise(localId, queuedReceipt, true));
         setPayOpen(false);
         setSubmitting(false);
         closeTicket(saleTicketId);
@@ -1190,6 +1254,7 @@ export default function Till({
       closeTicket,
       focusScan,
       active.id,
+      cashier.id,
     ],
   );
 
@@ -1243,15 +1308,15 @@ export default function Till({
         className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink-900"
       >
         {/* ── Top bar ─────────────────────────────────────────────────────────── */}
-        <header className="texture-waves flex h-14 shrink-0 items-center gap-3 bg-navy-950 px-3 text-white sm:px-4">
-          <div className="flex min-w-0 items-center gap-2.5">
+        <header className="texture-waves flex h-16 shrink-0 items-center gap-2 bg-navy-950 px-3 text-white sm:gap-3 sm:px-4">
+          <div className="hidden min-w-0 items-center gap-2.5 sm:flex">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sell-600 text-sm font-bold">
               {org.name.charAt(0).toUpperCase()}
             </div>
-            <div className="min-w-0 leading-tight">
+            <div className="hidden min-w-0 leading-tight lg:block">
               <p className="truncate text-sm font-bold">{org.name}</p>
               <p className="truncate text-[11px] text-white/60">
-                {branch.name} · {cashier.name}
+                {branch.name}
                 {department ? (
                   <span
                     className={`ml-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold text-white ${
@@ -1265,7 +1330,43 @@ export default function Till({
             </div>
           </div>
 
-          <div className="ml-auto flex items-center gap-2">
+          {/* Who is on this till: big enough to read from across the counter. */}
+          <div
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl bg-white/10 py-1.5 pl-1.5 pr-3.5 ring-1 ring-white/15 sm:flex-none"
+            title={`Signed in as ${cashier.name}`}
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-500 text-sm font-black text-white shadow-[0_4px_12px_-4px_rgb(0_0_0/0.5)]">
+              {initialsOf(cashier.name)}
+            </span>
+            <span className="min-w-0 leading-tight">
+              <span className="block whitespace-nowrap text-[10px] font-bold uppercase tracking-[0.12em] text-brand-300">On the till</span>
+              <span className="block truncate text-base font-extrabold sm:max-w-[14rem] sm:text-lg">
+                {cashier.name}
+              </span>
+            </span>
+          </div>
+
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setMySalesOpen(true)}
+              className="flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20"
+              title="See your sales and receipts (F4). Works offline."
+            >
+              <ReceiptText className="h-4 w-4" aria-hidden />
+              <span className="hidden sm:inline">My sales</span>
+              <kbd className="hidden rounded bg-white/15 px-1 text-[10px] font-bold lg:inline">F4</kbd>
+            </button>
+            <button
+              type="button"
+              onClick={() => void reloadTill()}
+              disabled={reloading}
+              className="flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-70"
+              title="Get new products, prices and changes from the back office now"
+            >
+              <RefreshCw className={`h-4 w-4 ${reloading ? "animate-spin" : ""}`} aria-hidden />
+              <span className="hidden sm:inline">{reloading ? "Reloading…" : "Reload"}</span>
+            </button>
             <SyncPill
               online={online}
               syncing={syncing}
@@ -1277,7 +1378,7 @@ export default function Till({
             <button
               type="button"
               onClick={toggleTheme}
-              className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 text-white transition hover:bg-white/20"
+              className="hidden h-9 w-9 items-center sm:flex justify-center rounded-lg bg-white/10 text-white transition hover:bg-white/20"
               aria-label={
                 theme === "dark"
                   ? "Switch to light mode"
@@ -1592,6 +1693,7 @@ export default function Till({
               <Shortcut k="Enter" label="adds the only match" />
               <Shortcut k="F2" label="next customer" />
               <Shortcut k="F3" label="all customers" />
+              <Shortcut k="F4" label="my sales" />
               <Shortcut k="F8" label="charge" />
               <Shortcut k="Esc" label="close" />
               <span className="ml-auto">
@@ -1670,15 +1772,40 @@ export default function Till({
       {/* Outside the themed area on purpose: a receipt is printed on white paper
           whatever colour the screen is. */}
       <ChangeConfirm />
+      {mySalesOpen && !receipt && (
+        <MySalesPanel
+          cashier={cashier}
+          seeEveryone={permissions.reprint}
+          timezone={org.timezone}
+          load={loadRecent}
+          onOpen={(sale) => {
+            setReceiptMeta({ localId: sale.localId, mode: "view", printedAt: sale.printedAt ?? null });
+            setReceipt(sale.receipt ?? receiptFromSummary(sale));
+          }}
+          onClose={() => {
+            setMySalesOpen(false);
+            focusScan();
+          }}
+        />
+      )}
       {receipt && (
         <Receipt
+          key={receiptMeta?.localId ?? "receipt"}
           data={receipt}
           org={org}
           branch={branch}
           settings={settings}
           design={settings.receiptDesign}
+          mode={receiptMeta?.mode ?? "sale"}
+          printedAt={receiptMeta?.printedAt ?? null}
+          canReprint={permissions.reprint}
+          onPrinted={() => {
+            const db = dbRef.current;
+            if (db && receiptMeta) void markPrinted(db, receiptMeta.localId);
+          }}
           onClose={() => {
             setReceipt(null);
+            setReceiptMeta(null);
             focusScan();
           }}
         />
@@ -1944,7 +2071,7 @@ function SyncPill({
         className={`h-2 w-2 rounded-full ${error ? "bg-bad-500" : "bg-good-500"}`}
         aria-hidden
       />
-      {error ? "Retrying" : "Online"}
+      <span className="hidden sm:inline">{error ? "Retrying" : "Online"}</span>
     </span>
   );
 }
@@ -2412,6 +2539,285 @@ function AllCustomersPanel({
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return (parts[0]?.[0] ?? "?").toUpperCase() + (parts[1]?.[0] ?? "").toUpperCase();
+}
+
+/** An older saved sale with only its summary: rebuild a receipt from what we have. */
+function receiptFromSummary(r: RecentSale): ReceiptData {
+  return {
+    receiptNo: r.receiptNo,
+    soldAt: r.soldAt,
+    cashierName: r.cashierName,
+    items: r.items.map((i) => ({
+      name: i.name,
+      unit: i.unit,
+      quantity: i.quantity,
+      unitPriceKobo: i.quantity ? Math.round(i.lineTotalKobo / i.quantity) : i.lineTotalKobo,
+      lineTotalKobo: i.lineTotalKobo,
+    })),
+    subtotalKobo: r.totalKobo,
+    discountKobo: 0,
+    taxKobo: 0,
+    totalKobo: r.totalKobo,
+    paidKobo: r.paidKobo,
+    balanceKobo: r.balanceKobo,
+    tenderedKobo: r.paidKobo,
+    changeKobo: 0,
+    paymentMethod: r.paymentMethod as ReceiptData["paymentMethod"],
+    offline: r.offline,
+  };
+}
+
+const PAY_SHORT: Record<string, string> = {
+  CASH: "Cash",
+  TRANSFER: "Transfer",
+  POS: "POS",
+  CREDIT: "Credit",
+  SPLIT: "Split",
+};
+
+/**
+ * My sales: every sale made on this till, read from this computer's own copy,
+ * so it opens the same with or without internet. A cashier sees their own
+ * sales; an admin or manager sees everyone's on this till. Tap one to see the
+ * receipt.
+ */
+function MySalesPanel({
+  cashier,
+  seeEveryone,
+  timezone,
+  load,
+  onOpen,
+  onClose,
+}: {
+  cashier: { id: string; name: string };
+  seeEveryone: boolean;
+  timezone: string;
+  load: () => Promise<RecentSale[]>;
+  onOpen: (sale: RecentSale) => void;
+  onClose: () => void;
+}) {
+  const [all, setAll] = useState<RecentSale[] | null>(null);
+  const [everyone, setEveryone] = useState(false);
+  const [day, setDay] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    void load().then((rows) => alive && setAll(rows));
+    return () => {
+      alive = false;
+    };
+  }, [load]);
+
+  const dayKey = useMemo(
+    () => new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }),
+    [timezone],
+  );
+  const dayLabel = useMemo(
+    () => new Intl.DateTimeFormat("en-NG", { timeZone: timezone, weekday: "short", day: "numeric", month: "short" }),
+    [timezone],
+  );
+  const timeFmt = useMemo(
+    () => new Intl.DateTimeFormat("en-NG", { timeZone: timezone, hour: "numeric", minute: "2-digit" }),
+    [timezone],
+  );
+  const [today] = useState(() => dayKey.format(new Date()));
+  const [yesterday] = useState(() => dayKey.format(new Date(Date.now() - 86_400_000)));
+
+  const mine = useMemo(
+    () =>
+      (all ?? []).filter(
+        (r) =>
+          (everyone && seeEveryone) ||
+          r.cashierId === cashier.id ||
+          (!r.cashierId && r.cashierName === cashier.name),
+      ),
+    [all, everyone, seeEveryone, cashier.id, cashier.name],
+  );
+  const days = useMemo(() => {
+    const keys: string[] = [];
+    for (const r of mine) {
+      const k = dayKey.format(new Date(r.soldAt));
+      if (!keys.includes(k)) keys.push(k);
+    }
+    if (!keys.includes(today)) keys.unshift(today);
+    return keys.slice(0, 8);
+  }, [mine, dayKey, today]);
+  const shownDay = day ?? today;
+
+  const rows = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return mine.filter((r) => {
+      if (dayKey.format(new Date(r.soldAt)) !== shownDay) return false;
+      if (!needle) return true;
+      return (
+        (r.receiptNo ?? "").toLowerCase().includes(needle) ||
+        r.items.some((i) => i.name.toLowerCase().includes(needle))
+      );
+    });
+  }, [mine, shownDay, q, dayKey]);
+
+  const total = rows.reduce((n, r) => n + r.totalKobo, 0);
+  const byMethod = new Map<string, number>();
+  for (const r of rows) byMethod.set(r.paymentMethod, (byMethod.get(r.paymentMethod) ?? 0) + r.totalKobo);
+  const waiting = rows.filter((r) => r.offline).length;
+
+  const labelFor = (k: string) =>
+    k === today ? "Today" : k === yesterday ? "Yesterday" : dayLabel.format(new Date(`${k}T12:00:00`));
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end bg-ink-950/50 backdrop-blur-[2px]" onClick={onClose}>
+      <aside
+        className="flex h-full w-full max-w-lg flex-col bg-surface text-ink-900 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+        aria-label="My sales"
+      >
+        <div className="texture-waves shrink-0 bg-navy-900 px-5 pb-4 pt-4 text-white">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-brand-300">
+                {everyone && seeEveryone ? "Everyone on this till" : cashier.name}
+              </p>
+              <h2 className="text-xl font-extrabold">My sales</h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-full p-1.5 text-white/80 transition hover:bg-white/15 hover:text-white"
+              aria-label="Close my sales"
+            >
+              <X className="h-5 w-5" aria-hidden />
+            </button>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <div className="rounded-2xl bg-white/10 px-3 py-2 ring-1 ring-white/10">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-white/65">{labelFor(shownDay)}</p>
+              <p className="tabular text-2xl font-extrabold">{formatNaira(total)}</p>
+            </div>
+            <div className="rounded-2xl bg-white/10 px-3 py-2 ring-1 ring-white/10">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-white/65">Sales</p>
+              <p className="tabular text-2xl font-extrabold">{rows.length}</p>
+            </div>
+          </div>
+          {byMethod.size > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {[...byMethod].map(([m, k]) => (
+                <span key={m} className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold text-white/90">
+                  {PAY_SHORT[m] ?? m} {formatNaira(k)}
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="shrink-0 space-y-2.5 border-b border-hairline px-4 py-3">
+          <div className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {days.map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setDay(k)}
+                className={`btn btn-sm shrink-0 ${k === shownDay ? "btn-navy" : "btn-outline"}`}
+              >
+                {labelFor(k)}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <label className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" aria-hidden />
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Receipt number or product"
+                className="input h-10 pl-9"
+                autoFocus
+              />
+            </label>
+            {seeEveryone ? (
+              <button
+                type="button"
+                onClick={() => setEveryone((v) => !v)}
+                aria-pressed={everyone}
+                className={`btn btn-sm h-10 shrink-0 ${everyone ? "btn-navy" : "btn-outline"}`}
+              >
+                <Users className="h-4 w-4" aria-hidden />
+                Everyone
+              </button>
+            ) : null}
+          </div>
+          <p className="flex items-center gap-1.5 text-xs text-ink-500">
+            <WifiOff className="h-3.5 w-3.5" aria-hidden />
+            Saved on this till, so it works without internet.
+            {waiting > 0 ? ` ${waiting} not sent yet.` : ""}
+          </p>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {all === null ? (
+            <p className="p-6 text-center text-sm text-ink-500">Loading…</p>
+          ) : rows.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
+              <ReceiptText className="h-8 w-8 text-ink-300" aria-hidden />
+              <p className="font-semibold text-ink-900">No sales {q ? "match that" : labelFor(shownDay).toLowerCase() === "today" ? "yet today" : "on this day"}</p>
+              <p className="max-w-xs text-sm text-ink-500">Sales you make on this till show here, with their receipts.</p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-hairline">
+              {rows.map((r) => {
+                const count = r.items.reduce((n, i) => n + i.quantity, 0);
+                const printed = Boolean(r.printedAt);
+                return (
+                  <li key={r.localId}>
+                    <button
+                      type="button"
+                      onClick={() => onOpen(r)}
+                      className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-canvas"
+                    >
+                      <span className="w-14 shrink-0 text-sm font-bold tabular-nums text-ink-900">
+                        {timeFmt.format(new Date(r.soldAt))}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold text-ink-950">
+                            {r.receiptNo ?? "Not sent yet"}
+                          </span>
+                          {r.offline ? (
+                            <span className="shrink-0 rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-brand-700">
+                              Offline
+                            </span>
+                          ) : null}
+                          {printed ? (
+                            <span className="shrink-0 rounded bg-ink-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-ink-600">
+                              Printed
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="block truncate text-xs text-ink-500">
+                          {fmtQty(count)} item{count === 1 ? "" : "s"} · {r.items.map((i) => i.name).join(", ")}
+                          {everyone && seeEveryone ? ` · ${r.cashierName}` : ""}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right">
+                        <span className="tabular block text-base font-extrabold text-ink-950">{formatNaira(r.totalKobo)}</span>
+                        <span className="block text-xs text-ink-500">{PAY_SHORT[r.paymentMethod] ?? r.paymentMethod}</span>
+                      </span>
+                      <ChevronRight className="h-4 w-4 shrink-0 text-ink-300" aria-hidden />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </aside>
     </div>
   );
 }

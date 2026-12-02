@@ -29,6 +29,8 @@ export interface StockRow {
   trackExpiry: boolean;
   expiryDate: string | null; // ISO
   lastCountedAt: string | null; // ISO
+  /** The last recount, adjustment or write-off: who did it and when. */
+  lastChange: { at: string; by: string } | null;
 }
 
 type Filter = "all" | "low" | "out";
@@ -80,6 +82,10 @@ export function StockClient({
 
   const fmtDate = useMemo(
     () => new Intl.DateTimeFormat("en-NG", { timeZone: timezone, dateStyle: "medium" }),
+    [timezone],
+  );
+  const fmtDateTime = useMemo(
+    () => new Intl.DateTimeFormat("en-NG", { timeZone: timezone, dateStyle: "medium", timeStyle: "short" }),
     [timezone],
   );
 
@@ -201,6 +207,7 @@ export function StockClient({
                   <th data-numeric>On hand</th>
                   <th data-numeric>Min</th>
                   <th>Status</th>
+                  <th>Last change</th>
                   {canAdjust && <th className="w-0" />}
                 </tr>
               </thead>
@@ -229,6 +236,16 @@ export function StockClient({
                       </td>
                       <td>
                         <StatusBadge status={statusOf(r)} />
+                      </td>
+                      <td>
+                        {r.lastChange ? (
+                          <>
+                            <span className="block text-sm font-medium text-ink-800">{r.lastChange.by}</span>
+                            <span className="block text-xs text-ink-500">{fmtDateTime.format(new Date(r.lastChange.at))}</span>
+                          </>
+                        ) : (
+                          <span className="text-xs text-ink-400">No changes yet</span>
+                        )}
                       </td>
                       {canAdjust && (
                         <td className="text-right">
@@ -262,6 +279,11 @@ export function StockClient({
                     {expiry && (
                       <span className={`block text-xs font-medium ${expiry.tone === "bad" ? "text-bad-700" : "text-warn-700"}`}>
                         {expiry.text}
+                      </span>
+                    )}
+                    {r.lastChange && (
+                      <span className="block truncate text-xs text-ink-500">
+                        Changed by {r.lastChange.by} · {fmtDateTime.format(new Date(r.lastChange.at))}
                       </span>
                     )}
                   </div>
@@ -370,6 +392,7 @@ interface Movement {
   referenceType: string | null;
   referenceId: string | null;
   createdAt: string;
+  by?: string | null;
 }
 
 type Tab = "count" | "adjust";
@@ -689,7 +712,12 @@ function AdjustSheet({
 
           {/* The ledger: a short tail of what actually moved, newest first */}
           <div className="border-t border-hairline pt-3">
-            <p className="section-title mb-2">Recent movements</p>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="section-title">Recent movements</p>
+              <a href={`/stock/changes?q=${encodeURIComponent(row.name)}`} className="text-xs font-semibold text-navy-700 hover:underline">
+                Full history
+              </a>
+            </div>
             {movements === null && !ledgerFailed ? (
               <p className="text-sm text-ink-400">Loading…</p>
             ) : ledgerFailed ? (
@@ -704,9 +732,10 @@ function AdjustSheet({
                       <span className="text-ink-800">
                         {MOVEMENT_LABELS[m.type as MovementType] ?? m.type}
                       </span>
-                      <span className="block truncate text-xs text-ink-400">
+                      <span className="block truncate text-xs text-ink-500">
                         {fmtDateTime.format(new Date(m.createdAt))}
-                        {m.referenceId ? ` · ${m.referenceId}` : ""}
+                        {m.by ? <> · by <strong className="font-semibold text-ink-700">{m.by}</strong></> : ""}
+                        {m.referenceId && m.referenceId.length < 16 ? ` · ${m.referenceId}` : ""}
                         {m.reason ? ` · ${m.reason}` : ""}
                       </span>
                     </div>

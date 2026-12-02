@@ -1,4 +1,4 @@
-import { Boxes } from "lucide-react";
+import { Boxes, History } from "lucide-react";
 import Link from "next/link";
 
 import { Prisma } from "@prisma/client";
@@ -45,6 +45,9 @@ export default async function StockPage({
   if (!hasPermission(user, PERMISSIONS.STOCK_VIEW)) {
     return <NoAccess what="stock levels" />;
   }
+
+  const canSeeChanges =
+    hasPermission(user, PERMISSIONS.STOCK_ADJUST) || hasPermission(user, PERMISSIONS.REPORTS_VIEW);
 
   const params = await searchParams;
   const filterParam = typeof params.filter === "string" ? params.filter : undefined;
@@ -139,8 +142,22 @@ export default async function StockPage({
     });
   }
 
+  // The last hand-made change for each product shown: who, and when.
+  const lastChanges = products.length
+    ? await prisma.$queryRaw<{ productId: string; at: Date; name: string | null }[]>`
+        SELECT DISTINCT ON (m."productId") m."productId", m."createdAt" AS at, u.name
+        FROM "StockMovement" m
+        LEFT JOIN "User" u ON u.id = m."userId"
+        WHERE m."organizationId" = ${org.id} AND m."branchId" = ${selectedBranchId}
+          AND m.type::text IN ('RECOUNT', 'ADJUSTMENT', 'DAMAGE', 'EXPIRED', 'OPENING')
+          AND m."productId" IN (${Prisma.join(products.map((p) => p.id))})
+        ORDER BY m."productId", m."createdAt" DESC`
+    : [];
+  const lastBy = new Map(lastChanges.map((c) => [c.productId, c]));
+
   const rows: StockRow[] = products.map((p) => {
     const level = p.stockLevels[0];
+    const last = lastBy.get(p.id);
     return {
       productId: p.id,
       name: p.name,
@@ -151,6 +168,7 @@ export default async function StockPage({
       trackExpiry: p.trackExpiry,
       expiryDate: p.expiryDate ? p.expiryDate.toISOString() : null,
       lastCountedAt: level?.lastCountedAt ? level.lastCountedAt.toISOString() : null,
+      lastChange: last ? { at: last.at.toISOString(), by: last.name ?? "Account removed" } : null,
     };
   });
 
@@ -194,15 +212,23 @@ export default async function StockPage({
             : "What's on hand across your products"
         }
         action={
-          canExport && (rows.length > 0 || serverMode) ? (
-            <ExportStockButton
-              departmentsEnabled={departmentsEnabled}
-              branches={branches.map((b) => ({ id: b.id, name: b.name }))}
-              selectedBranchId={selectedBranchId}
-              pinnedBranch={Boolean(pinnedBranch(session))}
-              categories={exportCategories}
-            />
-          ) : undefined
+          <div className="flex flex-wrap gap-2">
+            {canSeeChanges ? (
+              <Link href="/stock/changes" className="btn btn-outline">
+                <History className="size-4" />
+                Stock changes
+              </Link>
+            ) : null}
+            {canExport && (rows.length > 0 || serverMode) ? (
+              <ExportStockButton
+                departmentsEnabled={departmentsEnabled}
+                branches={branches.map((b) => ({ id: b.id, name: b.name }))}
+                selectedBranchId={selectedBranchId}
+                pinnedBranch={Boolean(pinnedBranch(session))}
+                categories={exportCategories}
+              />
+            ) : null}
+          </div>
         }
       />
 

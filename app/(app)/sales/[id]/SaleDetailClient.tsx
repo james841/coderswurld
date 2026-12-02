@@ -65,6 +65,7 @@ export function SaleDetailClient({
   org,
   settings,
   canVoid,
+  canReprint = false,
   design,
 }: {
   design: ReceiptDesign;
@@ -72,6 +73,8 @@ export function SaleDetailClient({
   org: Org;
   settings: Settings;
   canVoid: boolean;
+  /** Admins and managers. A cashier's receipt is printed once, at the till. */
+  canReprint?: boolean;
 }) {
   const router = useRouter();
   const [reason, setReason] = useState("");
@@ -184,14 +187,21 @@ export function SaleDetailClient({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void printReceipt(document.querySelector("#sale-receipt .receipt-sheet"))}
-            className="btn btn-dark mt-3 w-full"
-          >
-            <Printer className="size-4" />
-            Print receipt
-          </button>
+          {canReprint ? (
+            <button
+              type="button"
+              onClick={() => void printReceipt(document.querySelector("#sale-receipt .receipt-sheet"))}
+              className="btn btn-dark mt-3 w-full"
+            >
+              <Printer className="size-4" />
+              Reprint receipt
+            </button>
+          ) : (
+            <p className="mt-3 flex items-start gap-2 rounded-xl bg-canvas px-3 py-2.5 text-sm text-ink-600 ring-1 ring-hairline">
+              <Printer className="mt-0.5 size-4 shrink-0" />
+              Receipts are printed once, at the till. Ask a manager or admin if this one must be printed again.
+            </p>
+          )}
         </div>
 
         {/* The quieter column: the glance figure, the facts, the one dangerous action */}

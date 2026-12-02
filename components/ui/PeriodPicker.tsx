@@ -13,13 +13,22 @@ export function PeriodPicker({
   base,
   period,
   extra,
+  keep,
 }: {
   base: string;
   period: Period;
   extra?: React.ReactNode;
+  /** Other filters on the page to carry along when the period changes. */
+  keep?: Record<string, string>;
 }) {
   const links = periodLinks(period);
-  const href = (q: string) => (q ? `${base}?${q}` : base);
+  const kept = Object.entries(keep ?? {}).filter(([, v]) => v);
+  const keptQuery = new URLSearchParams(kept).toString();
+  const href = (q: string) => {
+    const all = [q, keptQuery].filter(Boolean).join("&");
+    return all ? `${base}?${all}` : base;
+  };
+  const hidden = kept.map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />);
   return (
     <div className="card card-pad space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -72,6 +81,7 @@ export function PeriodPicker({
         </summary>
         <div className="mt-3 flex flex-wrap items-end gap-x-5 gap-y-3">
           <form action={base} className="flex items-end gap-2">
+            {hidden}
             <label>
               <span className="mb-1 block text-xs font-semibold text-ink-600">
                 Pick a month
@@ -89,6 +99,7 @@ export function PeriodPicker({
             </button>
           </form>
           <form action={base} className="flex flex-wrap items-end gap-2">
+            {hidden}
             <label>
               <span className="mb-1 block text-xs font-semibold text-ink-600">
                 From

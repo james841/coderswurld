@@ -55,6 +55,7 @@ export async function GET(request: Request) {
         referenceType: true,
         referenceId: true,
         createdAt: true,
+        user: { select: { name: true } },
       },
     });
 
@@ -68,6 +69,7 @@ export async function GET(request: Request) {
         referenceType: m.referenceType,
         referenceId: m.referenceId,
         createdAt: m.createdAt.toISOString(),
+        by: m.user?.name ?? null,
       })),
     });
   });

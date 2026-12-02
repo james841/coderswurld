@@ -263,7 +263,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
         label: "Sell on credit",
         hint: "Let a customer owe money",
       },
-      { key: PERMISSIONS.POS_REPRINT, label: "Reprint receipts" },
+      { key: PERMISSIONS.POS_REPRINT, label: "Reprint receipts", hint: "Admins and managers only. Cashiers print each receipt once" },
       {
         key: PERMISSIONS.POS_PRICE_OVERRIDE,
         label: "Change price at the till",
@@ -426,7 +426,6 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   ],
   CASHIER: [
     PERMISSIONS.POS_SELL,
-    PERMISSIONS.POS_REPRINT,
     PERMISSIONS.PRODUCTS_VIEW,
     PERMISSIONS.CUSTOMERS_VIEW,
     PERMISSIONS.SALES_VIEW,

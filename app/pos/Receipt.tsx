@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, MessageCircle, Plus, Printer, Send, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CheckCircle2, Lock, MessageCircle, Plus, Printer, ReceiptText, Send, X } from "lucide-react";
 
 import { ReceiptSheet, type ReceiptSheetData } from "@/components/receipt/ReceiptSheet";
 import { formatNaira } from "@/lib/money";
@@ -30,6 +30,10 @@ export default function Receipt({
   settings,
   design,
   onClose,
+  mode = "sale",
+  printedAt = null,
+  canReprint = true,
+  onPrinted,
 }: {
   data: ReceiptData;
   org: { name: string; timezone: string; phone: string | null; address?: string | null; logoUrl: string | null };
@@ -44,14 +48,44 @@ export default function Receipt({
   };
   design: ReceiptDesign;
   onClose: () => void;
+  /** "sale": just paid. "view": opened again from My sales. */
+  mode?: "sale" | "view";
+  /** When this receipt was first printed on this till, if it has been. */
+  printedAt?: string | null;
+  /** Admins and managers may print a receipt again. Cashiers print once. */
+  canReprint?: boolean;
+  /** Called each time the receipt is sent to print. */
+  onPrinted?: () => void;
 }) {
-  // Auto-print once, if the shop runs that way. A small delay lets the sheet
-  // paint before the print dialog grabs it.
+  // Printed once already in this screen, or before (from My sales).
+  const [printedHere, setPrintedHere] = useState(false);
+  const alreadyPrinted = printedHere || Boolean(printedAt);
+  const locked = alreadyPrinted && !canReprint;
+  const [lockNote, setLockNote] = useState(false);
+
+  // A ref so the keyboard handler and auto-print always see the latest state.
+  const stateRef = useRef({ locked, onPrinted });
   useEffect(() => {
-    if (!settings.receiptAutoPrint) return;
-    const id = window.setTimeout(() => void printReceipt(sheetEl()), 300);
+    stateRef.current = { locked, onPrinted };
+  });
+  const doPrint = useCallback(() => {
+    if (stateRef.current.locked) {
+      setLockNote(true);
+      return;
+    }
+    setPrintedHere(true);
+    stateRef.current.onPrinted?.();
+    void printReceipt(sheetEl());
+  }, []);
+
+  // Auto-print once, if the shop runs that way, right after a sale. A small
+  // delay lets the sheet paint before the print dialog grabs it.
+  const autoPrint = mode === "sale" && settings.receiptAutoPrint && !printedAt;
+  useEffect(() => {
+    if (!autoPrint) return;
+    const id = window.setTimeout(doPrint, 300);
     return () => window.clearTimeout(id);
-  }, [settings.receiptAutoPrint]);
+  }, [autoPrint, doPrint]);
 
   const stamp = useMemo(
     () =>
@@ -93,12 +127,12 @@ export default function Receipt({
       else if (e.key === "Enter") {
         e.preventDefault();
         onClose();
-      } else if (e.key.toLowerCase() === "p") void printReceipt(sheetEl());
+      } else if (e.key.toLowerCase() === "p") doPrint();
       else if (e.key.toLowerCase() === "w") openWhatsApp();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, doPrint]);
 
   const onCredit = data.balanceKobo > 0;
 
@@ -108,7 +142,11 @@ export default function Receipt({
           settings.receiptWidth === "A4" ? "max-w-3xl" : "max-w-md"
         } flex-col overflow-hidden rounded-3xl bg-white shadow-2xl sm:max-h-[calc(100dvh-3rem)]`}>
         {/* ── Outcome ─────────────────────────────────────────────────── */}
-        <div className={`texture-waves relative px-5 pb-5 pt-4 text-white ${onCredit ? "bg-brand-700" : "bg-good-700"}`}>
+        <div
+          className={`texture-waves relative px-5 pb-5 pt-4 text-white ${
+            mode === "view" ? "bg-navy-800" : onCredit ? "bg-brand-700" : "bg-good-700"
+          }`}
+        >
           <button
             type="button"
             onClick={onClose}
@@ -118,8 +156,12 @@ export default function Receipt({
             <X className="h-5 w-5" aria-hidden />
           </button>
           <div className="flex items-center gap-2 text-sm font-semibold text-white/90">
-            <CheckCircle2 className="h-5 w-5" aria-hidden />
-            {onCredit ? "Sale saved, part on credit" : "Sale complete"}
+            {mode === "view" ? <ReceiptText className="h-5 w-5" aria-hidden /> : <CheckCircle2 className="h-5 w-5" aria-hidden />}
+            {mode === "view"
+              ? `Receipt ${data.receiptNo ?? "(not sent yet)"} · ${stamp}`
+              : onCredit
+                ? "Sale saved, part on credit"
+                : "Sale complete"}
             {data.offline ? <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">Saved offline</span> : null}
           </div>
           <div className="mt-3 grid grid-cols-2 gap-3">
@@ -191,10 +233,31 @@ export default function Receipt({
         ) : null}
 
         {/* ── Actions ─────────────────────────────────────────────────── */}
+        {alreadyPrinted ? (
+          <div
+            className={`flex items-start gap-2 border-t px-4 py-2.5 text-sm ${
+              locked && lockNote ? "border-sell-100 bg-sell-50 text-sell-700" : "border-hairline bg-canvas text-ink-600"
+            }`}
+          >
+            {locked ? <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> : <Printer className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}
+            <p>
+              {locked
+                ? "This receipt has been printed. A cashier can print each receipt once. Ask a manager or admin if it must be printed again."
+                : printedAt
+                  ? `Printed before, first at ${new Intl.DateTimeFormat("en-NG", { timeZone: org.timezone, timeStyle: "short" }).format(new Date(printedAt))}. You can print it again.`
+                  : "Sent to print."}
+            </p>
+          </div>
+        ) : null}
         <div className="grid grid-cols-3 gap-2 border-t border-hairline p-4">
-          <button type="button" onClick={() => void printReceipt(sheetEl())} className="btn btn-dark">
-            <Printer className="h-4 w-4" aria-hidden />
-            Print
+          <button
+            type="button"
+            onClick={doPrint}
+            aria-disabled={locked}
+            className={`btn ${locked ? "btn-outline cursor-not-allowed text-ink-400" : "btn-dark"}`}
+          >
+            {locked ? <Lock className="h-4 w-4" aria-hidden /> : <Printer className="h-4 w-4" aria-hidden />}
+            {locked ? "Printed" : alreadyPrinted ? "Print again" : "Print"}
           </button>
           <button
             type="button"
@@ -206,12 +269,13 @@ export default function Receipt({
             WhatsApp
           </button>
           <button type="button" onClick={onClose} className="btn btn-primary">
-            <Plus className="h-4 w-4" aria-hidden />
-            New sale
+            {mode === "view" ? <X className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}
+            {mode === "view" ? "Close" : "New sale"}
           </button>
         </div>
         <p className="-mt-2 hidden pb-3 text-center text-xs text-ink-400 sm:block">
-          Enter for the next customer · P to print · W for WhatsApp
+          {mode === "view" ? "Esc to close" : "Enter for the next customer"}
+          {locked ? "" : " · P to print"} · W for WhatsApp
         </p>
       </div>
     </div>

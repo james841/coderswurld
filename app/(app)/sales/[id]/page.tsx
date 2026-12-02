@@ -6,7 +6,7 @@ import { ArrowLeft } from "lucide-react";
 
 import { requireTenant } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { hasPermission } from "@/lib/permissions";
+import { canReprint, hasPermission } from "@/lib/permissions";
 import { PERMISSIONS } from "@/lib/constants";
 
 import { NoAccess } from "@/components/ui/NoAccess";
@@ -183,6 +183,7 @@ export default async function SaleDetailPage({
           receiptShowCashier: settings?.receiptShowCashier ?? true,
         }}
         canVoid={canVoid}
+        canReprint={canReprint(session.user)}
       />
     </>
   );

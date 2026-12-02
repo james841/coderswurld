@@ -1,5 +1,6 @@
 import {
   ALL_PERMISSIONS,
+  PERMISSIONS,
   DEFAULT_ROLE_PERMISSIONS,
   type Permission,
   type Role,
@@ -154,4 +155,18 @@ export function filterGrantablePermissions(
     else rejected.push(p);
   }
   return { granted, rejected };
+}
+
+/** Roles that may print a receipt more than once. */
+const REPRINT_ROLES = new Set(["MAIN_ADMIN", "SUB_ADMIN", "MANAGER"]);
+
+/**
+ * May this person print a receipt again? Only admins and managers (and only if
+ * their "Reprint receipts" box is ticked). A cashier prints each receipt once,
+ * whatever their saved permissions say, so a paid slip can't be printed twice
+ * and handed to a second customer.
+ */
+export function canReprint(user: PermissionCarrier | null | undefined): boolean {
+  if (!user || !REPRINT_ROLES.has(user.role)) return false;
+  return hasPermission(user, PERMISSIONS.POS_REPRINT);
 }
