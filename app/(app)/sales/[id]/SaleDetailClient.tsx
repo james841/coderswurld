@@ -69,6 +69,7 @@ export function SaleDetailClient({
   settings,
   canVoid,
   canReprint = false,
+  itemReturns,
   design,
 }: {
   design: ReceiptDesign;
@@ -78,6 +79,8 @@ export function SaleDetailClient({
   canVoid: boolean;
   /** Admins and managers. A cashier's receipt is printed once, at the till. */
   canReprint?: boolean;
+  /** Single-item returns card, built on the server page. */
+  itemReturns?: React.ReactNode;
 }) {
   const router = useRouter();
   const [reason, setReason] = useState("");
@@ -267,6 +270,8 @@ export function SaleDetailClient({
             {detail.customer?.phone && <DRow label="Phone" value={detail.customer.phone} />}
             {detail.note && <DRow label="Note" value={detail.note} />}
           </dl>
+
+          {itemReturns}
 
           {canVoid && (
             <div className="card overflow-hidden">

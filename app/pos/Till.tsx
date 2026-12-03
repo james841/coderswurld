@@ -462,6 +462,8 @@ export default function Till({
     mode: "sale" | "view";
     printedAt: string | null;
     returned: { at: string | null; by: string | null } | null;
+    /** Items handed back since: money off, and the total now. */
+    partReturn?: { kobo: number; totalNowKobo: number } | null;
   } | null>(null);
   const [mySalesOpen, setMySalesOpen] = useState(false);
   const [reloading, setReloading] = useState(false);
@@ -1913,6 +1915,8 @@ export default function Till({
               mode: "view",
               printedAt: sale.printedAt ?? null,
               returned: sale.returnedAt ? { at: sale.returnedAt, by: sale.returnedBy ?? null } : null,
+              partReturn:
+                (sale.partReturnedKobo ?? 0) > 0 ? { kobo: sale.partReturnedKobo ?? 0, totalNowKobo: sale.totalKobo } : null,
             });
             setReceipt(sale.receipt ?? receiptFromSummary(sale));
           }}
@@ -1935,6 +1939,7 @@ export default function Till({
           canReprint={permissions.reprint}
           canReturn={Boolean(permissions.returnSale)}
           returned={receiptMeta?.returned ?? null}
+          partReturn={receiptMeta?.partReturn ?? null}
           onReturn={async (reason) => {
             if (!receiptMeta) return "Nothing to return.";
             if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -2987,6 +2992,13 @@ function MySalesPanel({
                           {r.returnedAt ? (
                             <span className="shrink-0 rounded bg-bad-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-bad-700">
                               Returned
+                            </span>
+                          ) : (r.partReturnedKobo ?? 0) > 0 ? (
+                            <span
+                              className="shrink-0 rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-brand-700"
+                              title={`${formatNaira(r.partReturnedKobo ?? 0)} of items handed back`}
+                            >
+                              Items returned
                             </span>
                           ) : printed ? (
                             <span className="shrink-0 rounded bg-ink-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-ink-600">

@@ -251,7 +251,25 @@ export async function GET(request: Request) {
           })
         : [];
 
+    // Receipts with some items handed back: the till shows the new total.
+    const adjustedRows =
+      !after && !stockAfter
+        ? await prisma.sale.findMany({
+            where: {
+              organizationId: orgId,
+              branchId,
+              status: "COMPLETED",
+              localId: { not: null },
+              returnedKobo: { gt: 0 },
+              lastReturnAt: { gt: stockSince && !stockFull ? stockSince : new Date(Date.now() - 3 * 86_400_000) },
+            },
+            select: { localId: true, totalKobo: true, returnedKobo: true },
+            take: 500,
+          })
+        : [];
+
     const response: SyncResponse = {
+      adjusted: adjustedRows.map((r) => ({ localId: r.localId!, totalKobo: r.totalKobo, returnedKobo: r.returnedKobo })),
       returned: returnedRows.map((r) => ({
         localId: r.localId!,
         at: r.voidedAt?.toISOString() ?? null,

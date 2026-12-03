@@ -184,6 +184,7 @@ model Organization {
   @@index([status])
   stockBatches StockBatch[]
   priceChanges   PriceChange[]
+  saleReturns    SaleReturn[]
 }
 
 /// Per-organization preferences. One row per org, created at activation.
@@ -679,6 +680,10 @@ model Sale {
   voidedAt     DateTime?
   voidedById   String?
   voidedByName String?
+  /// Money given back for items returned from this receipt (the totals above
+  /// are already reduced by it), and when the last item was returned.
+  returnedKobo Int       @default(0)
+  lastReturnAt DateTime?
 
   /// Wall-clock time of the sale on the till — may predate createdAt when the
   /// sale was made offline and synced later. All reporting uses soldAt.
@@ -755,6 +760,8 @@ model SaleItem {
   sellPriceKobo  Int    @default(0)
   /// The selling unit's own name when it is one the shop made ("Bag", "Crate").
   sellName       String?
+  /// Single units of this line handed back (the quantity above is what's left).
+  returnedQty    Float  @default(0)
 
   @@index([saleId])
   @@index([organizationId, productId])
@@ -1200,4 +1207,36 @@ model PurchaseChange {
 
   @@index([purchaseId, createdAt])
   @@index([organizationId, createdAt])
+}
+
+/// One item (or whole receipt) handed back after a sale: what, how many, the
+/// money given back, why, and who did it. The goods went back into stock.
+model SaleReturn {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branchId       String
+  saleId         String
+  receiptNo      String
+  saleItemId     String?
+  productId      String?
+  productName    String
+  unit           String       @default("pcs")
+  /// Single units returned.
+  quantity       Float
+  /// How it reads: "2 bags (10 pcs)", "3 pcs".
+  label          String
+  refundKobo     Int
+  reason         String
+  /// WHOLE when the whole receipt was returned, ITEM for one item.
+  kind           String       @default("ITEM")
+  cashierId      String?
+  cashierName    String?
+  userId         String?
+  userName       String
+  soldAt         DateTime
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, createdAt])
+  @@index([saleId])
 }

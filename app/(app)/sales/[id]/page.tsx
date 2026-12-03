@@ -11,6 +11,7 @@ import { canReturnSale } from "@/lib/saleReturn";
 import { PERMISSIONS } from "@/lib/constants";
 
 import { NoAccess } from "@/components/ui/NoAccess";
+import { ReceiptItemReturns } from "./ReceiptItemReturns";
 import { SaleDetailClient, type SaleDetail } from "./SaleDetailClient";
 
 /**
@@ -67,6 +68,7 @@ export default async function SaleDetailPage({
       voidedReason: true,
       voidedAt: true,
       voidedByName: true,
+      returnedKobo: true,
       cashierId: true,
       cashier: { select: { name: true } },
       customer: { select: { id: true, name: true, phone: true } },
@@ -88,6 +90,8 @@ export default async function SaleDetailPage({
           sellSize: true,
           sellName: true,
           sellPriceKobo: true,
+          unitCostKobo: true,
+          returnedQty: true,
         },
       },
     },
@@ -142,7 +146,8 @@ export default async function SaleDetailPage({
     branch: sale.branch,
     // A line sold as wholesale lots or packs shows as it was sold
     // ("10 wholesale (6 pcs)"), not as the 60 single units it took from stock.
-    items: sale.items.map((it) => ({
+    // A line handed back in full is left off the slip; the Returned list shows it.
+    items: sale.items.filter((it) => it.quantity > 0 || it.returnedQty === 0).map((it) => ({
       id: it.id,
       productName: it.productName,
       sku: it.sku,
@@ -160,6 +165,11 @@ export default async function SaleDetailPage({
   };
 
   const canVoid = canReturnSale(user) && sale.status === "COMPLETED";
+  const returns = await prisma.saleReturn.findMany({
+    where: { organizationId: org.id, saleId: sale.id },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, label: true, productName: true, refundKobo: true, reason: true, userName: true, createdAt: true, kind: true },
+  });
 
   return (
     <>
@@ -190,6 +200,38 @@ export default async function SaleDetailPage({
         }}
         canVoid={canVoid}
         canReprint={canReprint(session.user)}
+        itemReturns={
+          <ReceiptItemReturns
+            canReturn={canVoid}
+            timezone={org.timezone}
+            sale={{
+              id: sale.id,
+              receiptNo: sale.receiptNo,
+              subtotalKobo: sale.subtotalKobo,
+              discountKobo: sale.discountKobo,
+              taxKobo: sale.taxKobo,
+              totalKobo: sale.totalKobo,
+              balanceKobo: sale.balanceKobo,
+              lineDiscountsKobo: sale.items.reduce((n, i) => n + i.discountKobo, 0),
+              cashierName: sale.cashier.name,
+              soldAt: sale.soldAt.toISOString(),
+            }}
+            lines={sale.items.map((it) => ({
+              id: it.id,
+              productName: it.productName,
+              unit: it.unit,
+              quantity: it.quantity,
+              returnedQty: it.returnedQty,
+              lineTotalKobo: it.lineTotalKobo,
+              discountKobo: it.discountKobo,
+              unitCostKobo: it.unitCostKobo,
+              sellUnit: it.sellUnit,
+              sellSize: it.sellSize,
+              sellName: it.sellName,
+            }))}
+            returns={returns.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }))}
+          />
+        }
       />
     </>
   );

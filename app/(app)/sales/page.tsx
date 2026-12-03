@@ -6,6 +6,10 @@ import { dayRange, isoDateInZone } from "@/lib/dates";
 import { anchorOf, parsePeriod } from "@/lib/period";
 import { PeriodPicker } from "@/components/ui/PeriodPicker";
 
+import Link from "next/link";
+import { Undo2 } from "lucide-react";
+
+import { canReturnSale } from "@/lib/saleReturn";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { NoAccess } from "@/components/ui/NoAccess";
 import { SalesClient, type SaleListRow } from "./SalesClient";
@@ -113,7 +117,18 @@ export default async function SalesPage({
 
   return (
     <>
-      <PageHeader title="Sales" subtitle="Every receipt rung up at the till" />
+      <PageHeader
+        title="Sales"
+        subtitle="Every receipt rung up at the till"
+        action={
+          canReturnSale(user) ? (
+            <Link href="/sales/returns" className="btn btn-outline">
+              <Undo2 className="size-4" />
+              Return an item
+            </Link>
+          ) : undefined
+        }
+      />
       <SalesClient
         initial={list}
         canViewAll={canViewAll}

@@ -75,6 +75,8 @@ export interface RecentSale {
   /** Returned by an admin or manager: goods back in stock, no longer a sale. */
   returnedAt?: string | null;
   returnedBy?: string | null;
+  /** Some items handed back: money taken off this receipt so far. */
+  partReturnedKobo?: number;
 }
 
 /** How many recent sales each device keeps. */
@@ -165,6 +167,23 @@ export async function applyReturned(
     }
   } catch {
     // Storage blocked: the list just won't hide it until next time.
+  }
+}
+
+/** Some items on these sales were handed back: show the new totals. */
+export async function applyAdjusted(
+  db: PosDexie,
+  rows: { localId: string; totalKobo: number; returnedKobo: number }[],
+): Promise<void> {
+  try {
+    for (const r of rows) {
+      const row = await db.recent.get(r.localId);
+      if (row && (row.partReturnedKobo ?? 0) !== r.returnedKobo) {
+        await db.recent.update(r.localId, { totalKobo: r.totalKobo, partReturnedKobo: r.returnedKobo });
+      }
+    }
+  } catch {
+    // Storage blocked: the old total stays until next time.
   }
 }
 
@@ -316,6 +335,7 @@ export async function runSync(
     }
     const data = (await res.json()) as SyncResponse;
     if (data.returned?.length) await applyReturned(db, data.returned);
+    if (data.adjusted?.length) await applyAdjusted(db, data.adjusted);
     if (!first) {
       first = data;
       total = data.total ?? data.upserts.length;

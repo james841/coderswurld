@@ -36,6 +36,7 @@ export default function Receipt({
   onPrinted,
   canReturn = false,
   returned = null,
+  partReturn = null,
   onReturn,
 }: {
   data: ReceiptData;
@@ -63,6 +64,8 @@ export default function Receipt({
   canReturn?: boolean;
   /** Set when this receipt was returned. */
   returned?: { at: string | null; by: string | null } | null;
+  /** Some items handed back later (by a manager). */
+  partReturn?: { kobo: number; totalNowKobo: number } | null;
   /** Returns an error message, or null when it worked. */
   onReturn?: (reason: string) => Promise<string | null>;
 }) {
@@ -265,6 +268,15 @@ export default function Receipt({
                 ? ` on ${new Intl.DateTimeFormat("en-NG", { timeZone: org.timezone, dateStyle: "medium", timeStyle: "short" }).format(new Date(returned.at))}`
                 : ""}
               .
+            </p>
+          </div>
+        ) : null}
+        {partReturn && !returned ? (
+          <div className="flex items-start gap-2 border-t border-brand-100 bg-brand-50 px-4 py-2.5 text-sm text-brand-800">
+            <Undo2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <p>
+              <strong>Some items were returned.</strong> {formatNaira(partReturn.kobo)} came off this receipt. The total is
+              now <strong>{formatNaira(partReturn.totalNowKobo)}</strong>.
             </p>
           </div>
         ) : null}

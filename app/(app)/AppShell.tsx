@@ -8,6 +8,7 @@ import {
   Boxes,
   CalendarClock,
   History,
+  Undo2,
   ChevronDown,
   FolderOpen,
   LayoutDashboard,
@@ -121,6 +122,7 @@ const NAV: NavGroup[] = [
     label: "Selling",
     items: [
       { href: "/sales", label: "Sales", icon: ReceiptText, permission: PERMISSIONS.SALES_VIEW },
+      { href: "/sales/returns", label: "Returns", icon: Undo2, permission: PERMISSIONS.SALES_VOID, roles: ["MAIN_ADMIN", "SUB_ADMIN", "MANAGER"] },
       { href: "/customers", label: "Customers", icon: Users, permission: PERMISSIONS.CUSTOMERS_VIEW },
     ],
   },

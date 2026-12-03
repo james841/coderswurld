@@ -105,6 +105,8 @@ export interface SyncResponse {
   total: number | null;
   /** Receipts returned by a manager lately: the till hides them from My sales. */
   returned?: { localId: string; at: string | null; by: string | null }[];
+  /** Receipts with some items handed back: their new total. */
+  adjusted?: { localId: string; totalKobo: number; returnedKobo: number }[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
