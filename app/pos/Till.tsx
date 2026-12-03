@@ -164,24 +164,19 @@ function toSellUnit(mode: SellUnit | PriceMode | undefined): SellUnit {
   return "UNIT";
 }
 
-/** Short names for the card rail, so four fit side by side: "W/SALE 6", "CTN 24". */
-const UNIT_SHORT: Record<BuiltinSellUnit, string> = { UNIT: "Unit", WHOLESALE: "W/sale", PACK: "Pack", ROLL: "Roll", CARTON: "Ctn" };
-function unitShort(o: { sellUnit: SellUnit; name: string }): string {
-  return o.sellUnit.startsWith("X:") ? o.name : UNIT_SHORT[o.sellUnit as BuiltinSellUnit];
-}
 
 type Tone = { chip: string; on: string; bar: string; cell: string; dot: string };
 /** The shop's own units take turns between these two colours. */
 const OWN_TONES: Tone[] = [
   {
-    chip: "",
+    chip: "border-warn-200 bg-warn-50 text-warn-700 hover:border-warn-500 hover:bg-warn-100",
     on: "bg-warn-700 text-white",
     bar: "border-l-warn-500",
     cell: "bg-warn-50/70 hover:bg-warn-100",
     dot: "bg-warn-500",
   },
   {
-    chip: "",
+    chip: "border-sell-100 bg-sell-50 text-sell-700 hover:border-sell-600 hover:bg-sell-100",
     on: "bg-sell-700 text-white",
     bar: "border-l-sell-500",
     cell: "bg-sell-50/70 hover:bg-sell-100",
@@ -2406,40 +2401,56 @@ function ProductTile({
         </p>
       </button>
 
-      {/* Wholesale, pack, roll, carton: a rail along the bottom of the card,
-          one cell per way this product is sold. It never covers the name or
-          the price, and each cell is a full-size target: tap it to add one. */}
+      {/* Wholesale, pack, carton, bag...: one chip each, under the price.
+          Full name, the price of one, and what that comes to per piece, so
+          the cashier can read it at a glance. Tap a chip to add one. */}
       {bulk.length > 0 ? (
-        <div
-          className={`mt-auto grid gap-px overflow-hidden rounded-b-2xl border-t border-hairline bg-hairline ${
-            // Four sit as a tidy 2 × 2; up to three share one row.
-            bulk.length === 1
-              ? "grid-cols-1"
-              : bulk.length === 3 || bulk.length === 5 || bulk.length === 6 || bulk.length === 9
-                ? "grid-cols-3"
-                : "grid-cols-2"
-          }`}
-        >
-          {bulk.map((o) => (
-            <button
-              key={o.sellUnit}
-              type="button"
-              onClick={() => onPick(product, o.sellUnit)}
-              disabled={out}
-              className={`flex min-w-0 flex-col items-center px-1 py-1.5 text-center transition active:scale-[0.96] disabled:cursor-not-allowed ${unitTone(o.sellUnit, product).cell}`}
-              aria-label={`Add ${product.name} by the ${sellUnitName(o.sellUnit, 1, o.sellUnit.startsWith("X:") ? o.name : null)}, ${o.size} ${unit} for ${formatNaira(o.priceKobo)}`}
-              title={`One ${sellUnitName(o.sellUnit, 1, o.sellUnit.startsWith("X:") ? o.name : null)} = ${o.size} ${unit} (${formatNaira(Math.round(o.priceKobo / o.size))} each)`}
-            >
-              <span className="flex items-center gap-1 text-[9.5px] font-bold uppercase tracking-wide text-ink-500">
-                <span className={`size-1.5 shrink-0 rounded-full ${unitTone(o.sellUnit, product).dot}`} aria-hidden />
-                <span className="max-w-[5.5rem] truncate">{unitShort(o)}</span>
-                <span className="tabular-nums text-ink-700">{o.size}</span>
-              </span>
-              <span className="text-[12.5px] font-extrabold leading-tight tabular-nums text-ink-950">
-                {formatNaira(o.priceKobo)}
-              </span>
-            </button>
-          ))}
+        <div className="mt-auto px-2.5 pb-2.5">
+          <div className={`grid gap-1.5 ${bulk.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+            {bulk.map((o, i) => {
+              const tone = unitTone(o.sellUnit, product);
+              const own = o.sellUnit.startsWith("X:") ? o.name : null;
+              const title = sellUnitTitle(o.sellUnit, own);
+              // Per piece, to the nearest naira: easier to read at the counter.
+              const each = Math.round(o.priceKobo / o.size / 100) * 100;
+              const saves = product.sellingPriceKobo - each;
+              // One chip alone, or the odd one out at the end, lies flat across the card.
+              const wide = bulk.length === 1 || (bulk.length % 2 === 1 && i === bulk.length - 1);
+              return (
+                <button
+                  key={o.sellUnit}
+                  type="button"
+                  onClick={() => onPick(product, o.sellUnit)}
+                  disabled={out}
+                  className={`group/chip relative min-w-0 overflow-hidden rounded-xl border pl-2.5 pr-2 text-left transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 ${tone.chip} ${
+                    wide ? "col-span-2 flex items-center gap-2 py-1.5" : "flex flex-col py-1.5"
+                  }`}
+                  aria-label={`Add ${product.name} by the ${sellUnitName(o.sellUnit, 1, own)}, ${o.size} ${unit} for ${formatNaira(o.priceKobo)}`}
+                  title={`One ${sellUnitName(o.sellUnit, 1, own)} = ${o.size} ${unit} at ${formatNaira(each)} each`}
+                >
+                  <span className={`absolute inset-y-0 left-0 w-1 ${tone.dot}`} aria-hidden />
+                  <span className={wide ? "min-w-0 flex-1" : "min-w-0"}>
+                    <span className="block truncate text-[12px] font-extrabold leading-tight">{title}</span>
+                    {wide ? null : (
+                      <span className="block text-[14px] font-black leading-tight tabular-nums text-ink-950">
+                        {formatNaira(o.priceKobo)}
+                      </span>
+                    )}
+                    <span className="block truncate text-[10.5px] font-semibold tabular-nums text-ink-600">
+                      {o.size} × {formatNaira(each)}
+                      {wide && saves > 0 ? <span className="text-good-700"> · save {formatNaira(saves)}</span> : null}
+                    </span>
+                  </span>
+                  {wide ? (
+                    <>
+                      <span className="shrink-0 text-[15px] font-black tabular-nums text-ink-950">{formatNaira(o.priceKobo)}</span>
+                      <Plus className="size-4 shrink-0 opacity-60 transition group-hover/chip:opacity-100" aria-hidden />
+                    </>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
         </div>
       ) : null}
 

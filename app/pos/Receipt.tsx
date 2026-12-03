@@ -294,15 +294,16 @@ export default function Receipt({
             {locked ? <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> : <Printer className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}
             <p>
               {locked
-                ? "This receipt has been printed. A cashier can print each receipt once. Ask a manager or admin if it must be printed again."
+                ? "Printed. A cashier can print each receipt once. Ask a manager or admin if it must be printed again."
                 : printedAt
                   ? `Printed before, first at ${new Intl.DateTimeFormat("en-NG", { timeZone: org.timezone, timeStyle: "short" }).format(new Date(printedAt))}. You can print it again.`
                   : "Sent to print."}
             </p>
           </div>
         ) : null}
-        <div className={`grid gap-2 border-t border-hairline p-4 ${viewOnly ? "grid-cols-2" : "grid-cols-3"}`}>
-          {viewOnly ? null : (
+        {/* Once a cashier has printed, the Print button goes away completely. */}
+        <div className={`grid gap-2 border-t border-hairline p-4 ${locked ? "grid-cols-2" : "grid-cols-3"}`}>
+          {locked ? null : (
           <button
             type="button"
             onClick={doPrint}
