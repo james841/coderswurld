@@ -1,8 +1,22 @@
 "use client";
 
+import {
+  clearActive,
+  forgetPerson,
+  getPerson,
+  listPeople,
+  lockTill,
+  readActive,
+  refreshPerson,
+  setActive,
+  type OfflineProfile,
+  type StoredPerson,
+} from "@/lib/offlineTill";
+import LockScreen from "./LockScreen";
 import { fetchWithTimeout, netRecentlyFailed } from "@/lib/net";
 import { isNewPrice } from "@/lib/priceChanges";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { stockBreakdownText } from "@/lib/stockUnits";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChangeConfirm, confirmAction } from "@/components/ChangeConfirm";
 import { type ReceiptDesign, type ReceiptWidth } from "@/lib/receiptDesign";
 import { InstallAppButton } from "@/components/InstallAppButton";
@@ -16,6 +30,7 @@ import {
   RotateCcw,
   Users,
   LogOut,
+  Lock,
   Minus,
   Moon,
   Sun,
@@ -122,6 +137,8 @@ export interface PosBootstrap {
     returnSale?: boolean;
   };
   categories: { id: string; name: string; color: string | null }[];
+  /** This person's offline pass, renewed on each online open (see lib/offlinePass.ts). */
+  offline?: OfflineProfile | null;
   settings: {
     autoWholesale: boolean;
     allowNegativeStock: boolean;
@@ -278,12 +295,18 @@ interface ResolvedLine {
  *  by scanning and typing, not by scrolling a thousand-item wall. */
 const BROWSE_LIMIT = 60;
 
-export default function Till({
+function TillInner({
   bootstrap,
   initialTheme = "light",
+  onSignOut,
+  onSignInNeeded,
 }: {
   bootstrap: PosBootstrap;
   initialTheme?: "light" | "dark";
+  /** Sign out of the till: online, a normal sign-out; offline, lock it here. */
+  onSignOut: () => void;
+  /** The server says the session has ended; the gate may renew it from the offline pass. */
+  onSignInNeeded: () => void;
 }) {
   const { org: bootOrg, branch, cashier, settings: bootSettings, permissions } = bootstrap;
 
@@ -708,6 +731,7 @@ export default function Till({
         if (!stopped) {
           const signedOut = error instanceof SignInNeeded || (error instanceof Error && error.message.includes("(401)"));
           setSignInNeeded(signedOut);
+          if (signedOut) onSignInNeeded();
           setQueuedCount(await queueCount(db));
           setSyncError(signedOut ? "Sign in again to send saved sales." : error instanceof Error ? error.message : "Sync failed.");
         }
@@ -978,7 +1002,9 @@ export default function Till({
         };
       }
       return {
-        title: `Only ${fmtQty(have)} ${unit} of ${product.name} left`,
+        title: `Only ${fmtQty(have)} ${unit} of ${product.name} left${
+          stockBreakdownText(have, product, unit) ? ` (${stockBreakdownText(have, product, unit)})` : ""
+        }`,
         body: `This sale needs ${fmtQty(want)} ${unit}. You can't sell more than what is in stock. Reduce the quantity.`,
       };
     },
@@ -1242,6 +1268,8 @@ export default function Till({
       const body = JSON.stringify({
         localId,
         deviceId: deviceIdRef.current,
+        // Whose sale this is, even if it is sent later under someone else's session.
+        ...(bootstrap.offline?.pass ? { offlinePass: bootstrap.offline.pass } : {}),
         // Each line carries its own mode below; this sale-level one is only a
         // summary for reports (wholesale if every item was wholesale).
         priceMode: allWholesale ? "WHOLESALE" : "RETAIL",
@@ -1500,6 +1528,15 @@ export default function Till({
             >
               <LogOut className="h-4 w-4" aria-hidden />
               <span className="hidden sm:inline">Exit till</span>
+            </button>
+            <button
+              type="button"
+              onClick={onSignOut}
+              title="Sign out so the next person can sign in. Works without internet."
+              className="flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20"
+            >
+              <Lock className="h-4 w-4" aria-hidden />
+              <span className="hidden sm:inline">Sign out</span>
             </button>
           </div>
         </header>
@@ -2386,6 +2423,9 @@ function ProductTile({
               }`}
             >
               {out ? "Out of stock" : `${fmtQty(available)} ${unit} left`}
+              {!out && stockBreakdownText(available, product, unit) ? (
+                <span className="block font-semibold text-navy-700">= {stockBreakdownText(available, product, unit)}</span>
+              ) : null}
               {days !== null && days <= 30 ? (
                 <span className={days < 0 ? " text-sell-700" : " text-brand-700"}>
                   {" · "}
@@ -3040,5 +3080,183 @@ function MySalesPanel({
         </div>
       </aside>
     </div>
+  );
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Who is on the till: the gate in front of it
+// ─────────────────────────────────────────────────────────────────────────────
+
+const noSubscribe = () => () => {};
+
+type Gate =
+  | { kind: "wait" }
+  | { kind: "locked"; note?: string | null }
+  | { kind: "open"; boot: PosBootstrap };
+
+/**
+ * Decides who is using the till before it opens, and shows the lock screen
+ * after a sign-out. Cashiers can sign out and the next one sign in with no
+ * internet (see lib/offlineTill.ts). Each person gets a fresh till (keyed by
+ * their id), so one cashier's open customers never land on another's.
+ *
+ * The server page is built for whoever's session loaded it. When a different
+ * person signed in here offline, their own name, counter and till permissions
+ * are used instead, and once the internet is back their session is renewed
+ * from their offline pass and the page reloads as them.
+ */
+export default function Till({
+  bootstrap,
+  initialTheme = "light",
+}: {
+  bootstrap: PosBootstrap;
+  initialTheme?: "light" | "dark";
+}) {
+  const orgId = bootstrap.org.id;
+  // True only in the browser (localStorage lives there), false while the server renders.
+  const inBrowser = useSyncExternalStore(
+    noSubscribe,
+    () => true,
+    () => false,
+  );
+  /** Set by signing out or in on this screen; until then the stored choice decides. */
+  const [chosen, setChosen] = useState<Gate | null>(null);
+
+  const bootFor = useCallback(
+    (p: StoredPerson): PosBootstrap =>
+      p.id === bootstrap.cashier.id
+        ? { ...bootstrap, offline: bootstrap.offline ?? p }
+        : {
+            ...bootstrap,
+            cashier: { id: p.id, name: p.name, department: p.department },
+            permissions: p.permissions,
+            offline: p,
+          },
+    [bootstrap],
+  );
+
+  // What this computer last said: who is on the till, or that it is locked.
+  const stored = useMemo<Gate>(() => {
+    if (!inBrowser) return { kind: "wait" };
+    const active = readActive(orgId);
+    if (!active || ("userId" in active && active.userId === bootstrap.cashier.id)) {
+      return { kind: "open", boot: bootstrap };
+    }
+    if ("locked" in active) return { kind: "locked" };
+    const person = getPerson(active.userId);
+    if (person && (!person.branchId || person.branchId === bootstrap.branch.id)) {
+      return { kind: "open", boot: bootFor(person) };
+    }
+    return { kind: "locked" };
+  }, [inBrowser, orgId, bootstrap, bootFor]);
+
+  const gate = chosen ?? stored;
+
+  // Keep the stored choice in step with what is shown.
+  useEffect(() => {
+    if (!inBrowser) return;
+    refreshPerson(bootstrap.offline);
+    if (gate.kind === "open") setActive(orgId, gate.boot.cashier.id);
+    else if (gate.kind === "locked") lockTill(orgId);
+  }, [inBrowser, gate, orgId, bootstrap.offline]);
+
+  // Someone signed in here offline: once online, renew their own session from
+  // their pass, then reload so everything on the till runs as them.
+  const renewing = useRef(false);
+  const renew = useCallback(async () => {
+    if (gate.kind !== "open" || renewing.current) return;
+    const pass = gate.boot.offline?.pass;
+    if (!pass || (typeof navigator !== "undefined" && !navigator.onLine)) return;
+    renewing.current = true;
+    try {
+      const res = await fetchWithTimeout(
+        "/api/auth/offline-resume",
+        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pass }) },
+        8000,
+      );
+      if (res.ok) {
+        window.location.reload();
+        return;
+      }
+      if (res.status === 401) {
+        // Pass no longer good (password changed, deactivated, expired): sign in properly.
+        forgetPerson(gate.boot.cashier.id);
+        clearActive();
+        window.location.href = "/signin?next=/pos";
+        return;
+      }
+    } catch {
+      /* still offline */
+    }
+    renewing.current = false;
+  }, [gate]);
+
+  useEffect(() => {
+    if (gate.kind !== "open" || gate.boot.cashier.id === bootstrap.cashier.id) return;
+    void renew();
+    const onOnline = () => void renew();
+    window.addEventListener("online", onOnline);
+    const timer = window.setInterval(() => void renew(), 60_000);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.clearInterval(timer);
+    };
+  }, [gate, bootstrap.cashier.id, renew]);
+
+  const signOut = useCallback(async () => {
+    lockTill(orgId);
+    const online = typeof navigator === "undefined" || navigator.onLine;
+    if (online && !netRecentlyFailed()) {
+      try {
+        const res = await fetchWithTimeout("/api/auth/signout", { method: "POST" }, 4000);
+        if (res.ok) {
+          window.location.href = "/signin?next=/pos";
+          return;
+        }
+      } catch {
+        /* offline after all: lock here */
+      }
+    }
+    setChosen({ kind: "locked" });
+  }, [orgId]);
+
+  const unlock = useCallback(
+    (p: StoredPerson) => {
+      setActive(orgId, p.id);
+      setChosen({ kind: "open", boot: bootFor(p) });
+    },
+    [orgId, bootFor],
+  );
+
+  if (gate.kind === "wait") {
+    return <div className="min-h-dvh bg-navy-950" aria-busy="true" />;
+  }
+  if (gate.kind === "locked") {
+    const people = listPeople(orgId, bootstrap.branch.id).map((p) => ({
+      id: p.id,
+      name: p.name,
+      login: p.logins.find((l) => !l.includes("@")) ?? p.logins[0] ?? "",
+    }));
+    return (
+      <LockScreen
+        orgId={orgId}
+        orgName={bootstrap.org.name}
+        branchId={bootstrap.branch.id}
+        branchName={bootstrap.branch.name}
+        people={people}
+        note={gate.note}
+        onUnlock={unlock}
+      />
+    );
+  }
+  return (
+    <TillInner
+      key={gate.boot.cashier.id}
+      bootstrap={gate.boot}
+      initialTheme={initialTheme}
+      onSignOut={() => void signOut()}
+      onSignInNeeded={() => void renew()}
+    />
   );
 }

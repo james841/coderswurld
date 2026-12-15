@@ -488,6 +488,12 @@ export const saleSubmitSchema = z.object({
    * since, or stock another till sold meanwhile, must not reject a real sale.
    */
   queued: z.boolean().optional(),
+  /**
+   * The offline pass of the person who made the sale, when they signed in to
+   * the till on this computer without internet. The server reads the cashier
+   * from it, so the sale counts as theirs whoever's session sends it.
+   */
+  offlinePass: z.string().max(2000).optional(),
 });
 
 export type SaleSubmit = z.infer<typeof saleSubmitSchema>;

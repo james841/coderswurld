@@ -1,5 +1,6 @@
 import "server-only";
 
+import { stockBreakdownText } from "@/lib/stockUnits";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -30,6 +31,8 @@ export interface StockExportRow {
   category: string | null;
   unit: string;
   quantity: number;
+  /** On hand in bigger units: "1 roll, 9 pcs". Null when the product has none. */
+  bigUnits: string | null;
   minStock: number;
   costKobo: number;
   priceKobo: number;
@@ -119,6 +122,10 @@ export async function buildStockExport(opts: {
         costPriceKobo: true,
         sellingPriceKobo: true,
         expiryDate: true,
+        packQty: true,
+        rollQty: true,
+        cartonQty: true,
+        extraUnits: true,
         category: { select: { name: true, sortOrder: true } },
         stockLevels: {
           where: opts.branch ? { branchId: opts.branch.id } : {},
@@ -143,6 +150,7 @@ export async function buildStockExport(opts: {
       category: p.category?.name ?? null,
       unit: p.unit,
       quantity,
+      bigUnits: stockBreakdownText(Math.round(quantity * 1000) / 1000, p, p.unit),
       minStock: p.minStock,
       costKobo: p.costPriceKobo,
       priceKobo: p.sellingPriceKobo,
@@ -231,6 +239,7 @@ const KEY: [string, string][] = [
   ["Gain each", "Selling price − cost price, for one piece. What you make on each one sold."],
   ["Total gain", "Value at price − value at cost. The profit waiting in the stock you have now."],
   ["Gain %", "Total gain ÷ value at cost. ₦20 gain on stock that cost ₦100 is 20%."],
+  ["Bigger units", "On hand counted in rolls, packs, cartons or your own units, then loose pieces. 19 pieces with a roll of 10 shows as 1 roll, 9 pcs."],
   ["No cost price", "Products with no cost price are left out of the gain, so it isn't shown bigger than it is. Add their cost price to include them."],
 ];
 
@@ -287,11 +296,11 @@ export async function renderXlsx(data: StockExport): Promise<Buffer> {
   ws.columns = [
     { width: 5 }, { width: 34 }, { width: 14 }, { width: 16 }, { width: 8 }, { width: 10 },
     { width: 10 }, { width: 13 }, { width: 13 }, { width: 15 }, { width: 15 },
-    { width: 12 }, { width: 15 }, { width: 9 }, { width: 13 }, { width: 13 },
+    { width: 12 }, { width: 15 }, { width: 9 }, { width: 13 }, { width: 13 }, { width: 26 },
   ];
   const HEAD = [
     "#", "Product", "SKU", "Barcode", "Unit", "On hand", "Reorder at", "Cost price", "Selling price",
-    "Value at cost", "Value at price", "Gain each", "Total gain", "Gain %", "Nearest expiry", "Status",
+    "Value at cost", "Value at price", "Gain each", "Total gain", "Gain %", "Nearest expiry", "Status", "On hand in bigger units",
   ];
   const LAST = HEAD.length;
   const GREEN = "FF15803D";
@@ -373,7 +382,7 @@ export async function renderXlsx(data: StockExport): Promise<Buffer> {
           r.gainEachKobo !== null ? r.gainEachKobo / 100 : "No cost price",
           r.gainKobo !== null ? r.gainKobo / 100 : "",
           r.gainEachKobo !== null && r.costKobo > 0 ? r.gainEachKobo / r.costKobo : "",
-          r.expiryDate ?? "", STATUS_LABEL[r.status],
+          r.expiryDate ?? "", STATUS_LABEL[r.status], r.bigUnits ?? "",
         ]);
         if (r.status !== "OK") row.getCell(16).font = { bold: true, color: { argb: r.status === "OUT" ? "FFB91C1C" : "FFB45309" } };
         if (r.gainEachKobo === null) row.getCell(12).font = { italic: true, color: { argb: "FFB45309" } };
@@ -597,7 +606,7 @@ export async function renderPdf(data: StockExport): Promise<Buffer> {
       g.rows.forEach((r, i) => {
         n++;
         row(
-          [String(n), r.name, r.sku, r.unit, qty(r.quantity), naira(r.costKobo), naira(r.priceKobo),
+          [String(n), r.bigUnits ? `${r.name}\n= ${r.bigUnits}` : r.name, r.sku, r.unit, qty(r.quantity), naira(r.costKobo), naira(r.priceKobo),
             naira(r.costValueKobo), naira(r.retailValueKobo),
             r.gainEachKobo !== null ? naira(r.gainEachKobo) : "No cost", r.gainKobo !== null ? naira(r.gainKobo) : "",
             day(r.expiryDate), STATUS_LABEL[r.status]],
@@ -667,7 +676,17 @@ export async function renderDocx(data: StockExport): Promise<Buffer> {
       children: [
         new Paragraph({
           alignment: o.right ? AlignmentType.RIGHT : AlignmentType.LEFT,
-          children: [new TextRun({ text, bold: o.bold || o.head, size, color: o.head ? "FFFFFF" : o.color, font: "Calibri" })],
+          children: text.split("\n").map(
+            (line, i) =>
+              new TextRun({
+                text: line,
+                break: i > 0 ? 1 : undefined,
+                bold: o.bold || o.head,
+                size: i > 0 ? size - 2 : size,
+                color: o.head ? "FFFFFF" : i > 0 ? "1D4ED8" : o.color,
+                font: "Calibri",
+              }),
+          ),
         }),
       ],
     });
@@ -793,7 +812,7 @@ export async function renderDocx(data: StockExport): Promise<Buffer> {
           n++;
           return new TableRow({
             cantSplit: true,
-            children: [String(n), r.name, r.sku, r.unit, qty(r.quantity), naira(r.costKobo), naira(r.priceKobo),
+            children: [String(n), r.bigUnits ? `${r.name}\n= ${r.bigUnits}` : r.name, r.sku, r.unit, qty(r.quantity), naira(r.costKobo), naira(r.priceKobo),
               naira(r.costValueKobo), naira(r.retailValueKobo),
               r.gainEachKobo !== null ? naira(r.gainEachKobo) : "No cost", r.gainKobo !== null ? naira(r.gainKobo) : "",
               day(r.expiryDate), STATUS_LABEL[r.status]].map((t, c) =>

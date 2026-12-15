@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { sellerFromPass } from "@/lib/offlinePass";
 import { AppError, handle, readJson } from "@/lib/api";
 import { prisma } from "@/lib/db";
 import { requireTenantApi } from "@/lib/auth";
@@ -61,6 +62,12 @@ export async function POST(request: Request) {
     const branch = session.branch;
 
     const data = saleSubmitSchema.parse(await readJson(request));
+
+    // Who made the sale. Usually whoever is signed in. A sale made after an
+    // offline sign-in on this computer carries that person's pass instead, so
+    // it counts as theirs (and their till permissions apply), whoever's
+    // session happens to send it.
+    const seller = (data.offlinePass && (await sellerFromPass(data.offlinePass, session.org.id))) || session.user;
 
     // ── Idempotency: has this exact sale already landed? ────────────────────
     // Checked before any work so a replay is cheap and never touches stock.
@@ -130,7 +137,7 @@ export async function POST(request: Request) {
       // A cashier assigned to one department sells only that department's
       // products. Checked here, not just hidden at the till, so an edited
       // browser can't get round it.
-      const department = session.user.department;
+      const department = seller.department;
       if (department && product.department !== department) {
         throw new AppError(
           `${product.name} belongs to the ${product.department === "PHARMACY" ? "pharmacy" : "supermarket"}, and you are assigned to the ${department === "PHARMACY" ? "pharmacy" : "supermarket"}.`,
@@ -169,7 +176,7 @@ export async function POST(request: Request) {
       if (line.overrideUnitPriceKobo !== undefined && line.overrideUnitPriceKobo !== sellPriceKobo) {
         // A typed-over price is honoured only with the permission. Sending one
         // without it is refused, never quietly charged.
-        requirePermission(session.user, PERMISSIONS.POS_PRICE_OVERRIDE);
+        requirePermission(seller, PERMISSIONS.POS_PRICE_OVERRIDE);
         sellPriceKobo = line.overrideUnitPriceKobo;
       }
 
@@ -206,7 +213,7 @@ export async function POST(request: Request) {
 
     // Discounts are a permission, whether applied to a line or the whole order.
     if (discountRequested) {
-      requirePermission(session.user, PERMISSIONS.POS_DISCOUNT);
+      requirePermission(seller, PERMISSIONS.POS_DISCOUNT);
     }
 
     // ── Totals and settlement, by the shared maths ──────────────────────────
@@ -241,7 +248,7 @@ export async function POST(request: Request) {
     // ── Credit: a sale left owing needs the permission, and usually a name ──
     let customerId: string | null = null;
     if (settlement.balanceKobo > 0) {
-      requirePermission(session.user, PERMISSIONS.POS_CREDIT_SALE);
+      requirePermission(seller, PERMISSIONS.POS_CREDIT_SALE);
       if (data.customerId) {
         const customer = await prisma.customer.findFirst({
           where: { id: data.customerId, organizationId: orgId },
@@ -297,7 +304,7 @@ export async function POST(request: Request) {
         data: {
           organizationId: orgId,
           branchId: branch.id,
-          cashierId: session.user.id,
+          cashierId: seller.id,
           customerId,
           receiptNo,
           localId: data.localId,
@@ -371,7 +378,7 @@ export async function POST(request: Request) {
             unitCostKobo: l.unitCostKobo,
             referenceType: "SALE",
             referenceId: sale.id,
-            userId: session.user.id,
+            userId: seller.id,
           },
           {
             // An offline sale already left the shop with the customer. If other

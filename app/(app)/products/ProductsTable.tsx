@@ -1,5 +1,6 @@
 "use client";
 
+import { stockBreakdownText } from "@/lib/stockUnits";
 import { extraUnitsOf } from "@/lib/pos";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
@@ -911,6 +912,12 @@ export function ProductsTable({
                         {formatQty(row.quantity)}
                       </span>
                       <span className="ml-1 text-xs text-ink-400">{row.unit}</span>
+                      {(() => {
+                        const parts = stockBreakdownText(row.quantity, row, row.unit);
+                        return parts ? (
+                          <span className="block whitespace-nowrap text-xs font-medium text-navy-700">= {parts}</span>
+                        ) : null;
+                      })()}
                       {stockState && (
                         <div className="mt-0.5">
                           <span className={`badge badge-${stockState.tone}`}>
@@ -1188,8 +1195,12 @@ function ProductGrid({
               <dl className="mt-auto space-y-1 pt-3 text-xs">
                 <div className="flex items-center justify-between rounded-lg border border-hairline px-2.5 py-1.5">
                   <dt className="text-ink-500">Quantity</dt>
-                  <dd className="tabular font-bold text-ink-950">
+                  <dd className="tabular text-right font-bold text-ink-950">
                     {formatQty(row.quantity)} {row.unit}
+                    {(() => {
+                      const parts = stockBreakdownText(row.quantity, row, row.unit);
+                      return parts ? <span className="block font-medium text-navy-700">= {parts}</span> : null;
+                    })()}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between rounded-lg border border-hairline px-2.5 py-1.5">

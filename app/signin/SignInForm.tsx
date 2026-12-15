@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { fetchWithTimeout } from "@/lib/net";
+import { fetchWithTimeout, netRecentlyFailed } from "@/lib/net";
+import { checkOffline, rememberPerson, setActive, OFFLINE_REASON_TEXT, type OfflineProfile } from "@/lib/offlineTill";
 import { AlertCircle, Eye, EyeOff, Loader2 } from "lucide-react";
 
 /**
@@ -41,12 +42,27 @@ export function SignInForm({ next }: { next?: string }) {
     setBusy(true);
     setError(null);
 
-    // Signing in needs the server. With no internet, say so at once (or after
-    // 10 seconds on a dead line) instead of leaving the button spinning.
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
+    // No internet: check the password on this computer instead. Anyone who
+    // signed in here with internet in the last 7 days can open the till.
+    const tryOffline = async () => {
       setOffline(true);
-      setError("You're offline. Signing in needs the internet.");
+      const result = await checkOffline("", String(form.get("login") ?? ""), String(form.get("password") ?? ""));
+      if (result.ok) {
+        setActive(result.person.orgId, result.person.id);
+        // The till is saved on this computer and opens without internet.
+        window.location.href = "/pos";
+        return;
+      }
+      setError(
+        result.reason === "unknown"
+          ? "You're offline. This name or email hasn't signed in on this computer before, so it needs the internet the first time."
+          : OFFLINE_REASON_TEXT[result.reason],
+      );
       setBusy(false);
+    };
+
+    if ((typeof navigator !== "undefined" && !navigator.onLine) || netRecentlyFailed()) {
+      await tryOffline();
       return;
     }
 
@@ -76,15 +92,21 @@ export function SignInForm({ next }: { next?: string }) {
         return;
       }
 
+      // Remember this person so they can sign in to the till here offline.
+      const profile = body.offline as OfflineProfile | null | undefined;
+      if (profile) {
+        await rememberPerson(profile, String(form.get("password") ?? "")).catch(() => undefined);
+        setActive(profile.orgId, profile.id);
+      }
+
       // Keep `busy` true through the navigation — the button stays disabled so a
       // second click can't fire a second sign-in mid-redirect.
       const destination = next || body.redirectTo || "/dashboard";
       router.replace(destination);
       router.refresh();
     } catch {
-      setOffline(true);
-      setError("We couldn't reach the server. Check your connection and try again.");
-      setBusy(false);
+      // The server couldn't be reached: try this computer's offline sign-in.
+      await tryOffline();
     }
   }
 

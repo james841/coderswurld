@@ -1,3 +1,4 @@
+import { unitSizes } from "@/lib/stockUnits";
 import { Boxes, History } from "lucide-react";
 import Link from "next/link";
 
@@ -79,6 +80,10 @@ export default async function StockPage({
     minStock: true,
     trackExpiry: true,
     expiryDate: true,
+    packQty: true,
+    rollQty: true,
+    cartonQty: true,
+    extraUnits: true,
     stockLevels: {
       where: { branchId: selectedBranchId },
       select: { quantity: true, lastCountedAt: true },
@@ -169,6 +174,7 @@ export default async function StockPage({
       expiryDate: p.expiryDate ? p.expiryDate.toISOString() : null,
       lastCountedAt: level?.lastCountedAt ? level.lastCountedAt.toISOString() : null,
       lastChange: last ? { at: last.at.toISOString(), by: last.name ?? "Account removed" } : null,
+      sizes: unitSizes(p),
     };
   });
 
@@ -251,6 +257,8 @@ export default async function StockPage({
           multiBranch={multiBranch}
           initialFilter={initialFilter}
           canAdjust={hasPermission(user, PERMISSIONS.STOCK_ADJUST)}
+          // Counting in rolls, packs and cartons is for admins, managers and storekeepers.
+          unitEntry={user.role !== "CASHIER"}
           timezone={org.timezone}
           truncated={rows.length >= MAX_ROWS}
           serverMode={serverMode ? { counts: serverCounts!, query: q } : null}

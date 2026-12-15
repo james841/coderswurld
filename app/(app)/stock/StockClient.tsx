@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Search, X, ChevronRight } from "lucide-react";
 
 import { MOVEMENT_LABELS, type MovementType } from "@/lib/constants";
+import { breakdownTextBySizes, type UnitSize } from "@/lib/stockUnits";
 
 /**
  * Stock levels, client side.
@@ -31,6 +32,104 @@ export interface StockRow {
   lastCountedAt: string | null; // ISO
   /** The last recount, adjustment or write-off: who did it and when. */
   lastChange: { at: string; by: string } | null;
+  /** Pack, roll, carton and own-unit sizes, biggest first, for "1 roll, 9 pcs". */
+  sizes: UnitSize[];
+}
+
+/**
+ * Optional: type a count as rolls, packs, cartons and loose pieces instead of
+ * one total. Closed by default; the plain total box still works on its own.
+ * Every change here writes the worked-out total back into that box.
+ */
+function UnitEntry({
+  sizes,
+  unit,
+  start,
+  onTotal,
+}: {
+  sizes: UnitSize[];
+  unit: string;
+  /** Pieces to fill the boxes with when opened (the count already in the box). */
+  start: number | null;
+  onTotal: (total: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [values, setValues] = useState<string[]>([]);
+  if (sizes.length === 0) return null;
+  const names = sizes.map((u) => u.plural);
+  const title = `${names.slice(0, 2).join(", ")}${names.length > 2 ? "…" : ""} and pieces`;
+
+  function openIt() {
+    // Start from what is already in the box, split the same way the list shows it.
+    let left = start !== null && start > 0 && Number.isInteger(start) ? start : 0;
+    const v = sizes.map((u) => {
+      const n = Math.floor(left / u.size);
+      left -= n * u.size;
+      return n > 0 ? String(n) : "";
+    });
+    v.push(left > 0 ? String(left) : "");
+    setValues(v);
+    setOpen(true);
+  }
+
+  function change(i: number, raw: string) {
+    const clean = raw.replace(/[^0-9]/g, "").slice(0, 7);
+    const next = values.slice();
+    next[i] = clean;
+    setValues(next);
+    const total = next.reduce((t, x, j) => t + (Number(x) || 0) * (j < sizes.length ? sizes[j].size : 1), 0);
+    onTotal(next.some((x) => x !== "") ? String(total) : "");
+  }
+
+  const sum = values.reduce((t, x, j) => t + (Number(x) || 0) * (j < sizes.length ? sizes[j].size : 1), 0);
+  // Typed straight into the total box since: the boxes no longer match, so fold them away.
+  const inStep = start === sum || (start === null && sum === 0);
+  if (!open || !inStep) {
+    return (
+      <button type="button" onClick={openIt} className="text-xs font-semibold text-navy-700 hover:underline">
+        Count in {title} instead
+      </button>
+    );
+  }
+  const total = sum;
+  return (
+    <div className="rounded-lg border border-navy-100 bg-navy-50/50 p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-xs font-semibold text-ink-700">Count by unit (optional)</span>
+        <button type="button" onClick={() => setOpen(false)} className="text-xs font-semibold text-navy-700 hover:underline">
+          Hide
+        </button>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {[...sizes.map((u) => ({ label: u.plural, hint: `${u.size} ${unit} each` })), { label: unit === "pcs" ? "Loose pieces" : `Loose ${unit}`, hint: "single pieces" }].map(
+          (f, i) => (
+            <label key={f.label} className="block">
+              <span className="block text-xs font-semibold text-ink-800">{f.label.replace(/^./, (c) => c.toUpperCase())}</span>
+              <input
+                value={values[i] ?? ""}
+                onChange={(e) => change(i, e.target.value)}
+                className="input mt-0.5"
+                inputMode="numeric"
+                placeholder="0"
+                aria-label={`${f.label}, ${f.hint}`}
+              />
+              <span className="block text-[11px] text-ink-400">{f.hint}</span>
+            </label>
+          ),
+        )}
+      </div>
+      <p className="mt-2 text-xs font-medium text-ink-600">
+        = <span className="tabular font-bold text-ink-900">{fmtQty.format(total)}</span> {unit} in total
+      </p>
+    </div>
+  );
+}
+
+/** "1 roll, 9 pcs" under the piece count, when the product has bigger units. */
+function Breakdown({ row, className = "" }: { row: { quantity: number; unit: string; sizes: UnitSize[] }; className?: string }) {
+  const text = breakdownTextBySizes(row.quantity, row.sizes, row.unit);
+  if (!text) return null;
+  return <span className={`block text-xs font-medium text-navy-700 ${className}`}>= {text}</span>;
 }
 
 type Filter = "all" | "low" | "out";
@@ -56,6 +155,7 @@ export function StockClient({
   multiBranch,
   initialFilter,
   canAdjust,
+  unitEntry = true,
   timezone,
   truncated,
   serverMode,
@@ -66,6 +166,8 @@ export function StockClient({
   multiBranch: boolean;
   initialFilter: Filter;
   canAdjust: boolean;
+  /** Show "Count in rolls and pieces" when adjusting. Off for cashiers. */
+  unitEntry?: boolean;
   timezone: string;
   truncated: boolean;
   /**
@@ -230,6 +332,7 @@ export function StockClient({
                           {fmtQty.format(r.quantity)}
                         </span>
                         <span className="ml-1 text-xs text-ink-400">{r.unit}</span>
+                        <Breakdown row={r} />
                       </td>
                       <td data-numeric className="tabular text-ink-500">
                         {r.minStock > 0 ? fmtQty.format(r.minStock) : "—"}
@@ -291,6 +394,7 @@ export function StockClient({
                     <span className={`tabular block font-semibold ${r.quantity <= 0 ? "text-bad-700" : "text-ink-900"}`}>
                       {fmtQty.format(r.quantity)} <span className="text-xs font-normal text-ink-400">{r.unit}</span>
                     </span>
+                    <Breakdown row={r} className="whitespace-nowrap" />
                     {canAdjust && <ChevronRight className="ml-auto mt-1 size-4 text-ink-300" />}
                   </div>
                 </>
@@ -326,6 +430,7 @@ export function StockClient({
       {adjusting && (
         <AdjustSheet
           row={adjusting}
+          unitEntry={unitEntry}
           branchId={selectedBranchId}
           timezone={timezone}
           onClose={() => setAdjusting(null)}
@@ -413,12 +518,14 @@ function parseQty(s: string): number | null {
 
 function AdjustSheet({
   row,
+  unitEntry,
   branchId,
   timezone,
   onClose,
   onSaved,
 }: {
   row: StockRow;
+  unitEntry: boolean;
   branchId: string;
   timezone: string;
   onClose: () => void;
@@ -591,8 +698,11 @@ function AdjustSheet({
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           <div className="flex items-center justify-between rounded-lg bg-ink-50 px-3 py-2.5">
             <span className="text-sm text-ink-500">On hand now</span>
-            <span className="tabular text-sm font-bold text-ink-950">
-              {fmtQty.format(current)} <span className="font-normal text-ink-400">{row.unit}</span>
+            <span className="text-right">
+              <span className="tabular text-sm font-bold text-ink-950">
+                {fmtQty.format(current)} <span className="font-normal text-ink-400">{row.unit}</span>
+              </span>
+              <Breakdown row={row} />
             </span>
           </div>
 
@@ -625,6 +735,7 @@ function AdjustSheet({
                   <span className="mt-1 block text-xs font-medium text-bad-700">{fieldError}</span>
                 )}
               </label>
+              <UnitEntry sizes={unitEntry ? row.sizes : []} unit={row.unit} start={countedValue} onTotal={setCounted} />
 
               <DeltaLine>
                 {countedValue === null ? (
@@ -673,6 +784,7 @@ function AdjustSheet({
                   <span className="mt-1 block text-xs font-medium text-bad-700">{fieldError}</span>
                 )}
               </label>
+              <UnitEntry sizes={unitEntry ? row.sizes : []} unit={row.unit} start={magValue} onTotal={setMagnitude} />
 
               <DeltaLine>
                 {adjustDelta === null ? (

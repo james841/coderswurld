@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { offlineProfile } from "@/lib/offlinePass";
 import { parseReceiptDesign, toReceiptWidth } from "@/lib/receiptDesign";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -105,6 +106,9 @@ export default async function PosPage() {
       returnSale: canReturnSale(session.user),
     },
     categories: categories.map((c) => ({ id: c.id, name: c.name, color: c.color })),
+    // A fresh offline pass for whoever opened the till, so their offline
+    // sign-in on this computer keeps renewing while they work online.
+    offline: await offlineProfile(session.user.id).catch(() => null),
     settings: {
       autoWholesale: settings?.autoWholesale ?? true,
       allowNegativeStock: settings?.allowNegativeStock ?? false,

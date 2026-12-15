@@ -153,7 +153,7 @@ export const ROLE_DESCRIPTIONS: Record<Role, string> = {
   SUB_ADMIN: "Access is exactly what a main admin grants, nothing more.",
   MANAGER: "Runs the floor: stock, reports and purchases. No staff management.",
   CASHIER: "Till only. Sells, takes payment, prints receipts.",
-  STOREKEEPER: "Receives goods and adjusts stock. No pricing, no sales.",
+  STOREKEEPER: "Stock, products, suppliers and purchases, like a manager. No reprints, discounts, debts or profit.",
 };
 
 /**
@@ -430,17 +430,29 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     PERMISSIONS.CUSTOMERS_VIEW,
     PERMISSIONS.SALES_VIEW,
   ],
+  // Most of what a manager does, without the money-sensitive parts: no
+  // reprinting receipts, no discounts, no customer debts, no adding or changing
+  // expenses, no profit reports. Deleting products stays with admins.
   STOREKEEPER: [
     PERMISSIONS.DASHBOARD_VIEW,
+    PERMISSIONS.POS_SELL,
     PERMISSIONS.PRODUCTS_VIEW,
     PERMISSIONS.PRODUCTS_CREATE,
     PERMISSIONS.PRODUCTS_EDIT,
+    PERMISSIONS.PRODUCTS_COST_VIEW,
     PERMISSIONS.PRODUCTS_BARCODE,
     PERMISSIONS.STOCK_VIEW,
     PERMISSIONS.STOCK_ADJUST,
+    PERMISSIONS.SALES_VIEW,
+    PERMISSIONS.SALES_VIEW_ALL,
+    PERMISSIONS.CUSTOMERS_VIEW,
     PERMISSIONS.SUPPLIERS_VIEW,
+    PERMISSIONS.SUPPLIERS_MANAGE,
     PERMISSIONS.PURCHASES_VIEW,
     PERMISSIONS.PURCHASES_MANAGE,
+    PERMISSIONS.RECEIPTS_MANAGE,
+    PERMISSIONS.EXPENSES_VIEW,
+    PERMISSIONS.REPORTS_VIEW,
   ],
 };
 

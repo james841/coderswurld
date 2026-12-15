@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { offlineProfile } from "@/lib/offlinePass";
 import { z } from "zod";
 
 import { AppError, handle, readJson } from "@/lib/api";
@@ -147,8 +148,15 @@ export async function POST(request: Request) {
       .update({ where: { id: user.id }, data: { lastLoginAt: new Date() } })
       .catch(() => undefined);
 
+    // Lets this person sign in to the till on this computer with no internet
+    // later. Best-effort: a failure here must not fail the sign-in.
+    const offline = user.organization.status === "ACTIVE" && !user.mustChangePassword
+      ? await offlineProfile(user.id).catch(() => null)
+      : null;
+
     return NextResponse.json({
       ok: true,
+      offline,
       // Where to go next. Computed here because the server already knows the
       // role and the organization's status — the client shouldn't have to guess.
       redirectTo: nextDestination(user.role, user.organization.status, user.mustChangePassword),
