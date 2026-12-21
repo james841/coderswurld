@@ -43,7 +43,7 @@ export function SignInForm({ next }: { next?: string }) {
     setError(null);
 
     // No internet: check the password on this computer instead. Anyone who
-    // signed in here with internet in the last 7 days can open the till.
+    // signed in here with internet recently (the shop picks: 7 to 90 days) can open the till.
     const tryOffline = async () => {
       setOffline(true);
       const result = await checkOffline("", String(form.get("login") ?? ""), String(form.get("password") ?? ""));

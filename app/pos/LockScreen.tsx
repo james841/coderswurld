@@ -10,7 +10,7 @@ import { checkOffline, getPerson, OFFLINE_REASON_TEXT, type StoredPerson } from 
  *
  * The password is checked on this computer (see lib/offlineTill.ts), so it is
  * instant and works with no internet. Only people who signed in here with
- * internet in the last 7 days can get in this way; anyone else is pointed to
+ * internet recently (the shop picks how long: 7 to 90 days) can get in this way; anyone else is pointed to
  * the normal sign-in page.
  */
 export default function LockScreen({

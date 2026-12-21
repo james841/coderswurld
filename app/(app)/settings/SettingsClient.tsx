@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 
 import {
+  DEFAULT_OFFLINE_SIGNIN_DAYS,
+  OFFLINE_SIGNIN_DAY_CHOICES,
   BUSINESS_TYPES,
   BUSINESS_TYPE_LABELS,
   NIGERIAN_STATES,
@@ -65,6 +67,7 @@ export interface SettingsValues {
   autoWholesale: boolean;
   defaultPriceMode: "RETAIL" | "WHOLESALE";
   requireCustomerForCredit: boolean;
+  offlineSignInDays: number;
 
   expiryWarningDays: number;
 
@@ -385,7 +388,13 @@ export function SettingsClient({
           <SectionCard
             title="Till"
             description="How selling works. A till picks up changes the next time it is opened or refreshed with internet."
-            footer={footer("till", ["defaultPriceMode", "autoWholesale", "requireCustomerForCredit", "allowNegativeStock"])}
+            footer={footer("till", [
+              "defaultPriceMode",
+              "autoWholesale",
+              "requireCustomerForCredit",
+              "allowNegativeStock",
+              "offlineSignInDays",
+            ])}
           >
             <Field label="A new sale starts as" className="max-w-xs">
               <select
@@ -413,6 +422,24 @@ export function SettingsClient({
                 description="So every debt has a name and a phone number on it."
                 disabled={ro}
               />
+              <Field
+                label="Sign in to the till without internet for"
+                hint="Counted from each person's last sign-in with internet on that computer. Longer is handier; shorter is safer if a computer is lost."
+                className="max-w-md pt-3"
+              >
+                <select
+                  value={values.offlineSignInDays}
+                  onChange={(e) => set("offlineSignInDays", Number(e.target.value))}
+                  className="select max-w-xs"
+                  disabled={ro}
+                >
+                  {OFFLINE_SIGNIN_DAY_CHOICES.map((d) => (
+                    <option key={d} value={d}>
+                      {d} days{d === DEFAULT_OFFLINE_SIGNIN_DAYS ? " (recommended)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </Field>
               <p className="rounded-xl bg-canvas px-3 py-2.5 text-sm text-ink-600 ring-1 ring-hairline">
                 The till never sells more than what is in stock. If the shelf has goods the system
                 doesn&apos;t know about, recount or adjust them on the Stock page first.

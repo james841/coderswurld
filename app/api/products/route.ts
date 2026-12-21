@@ -70,6 +70,31 @@ export async function POST(request: Request) {
     }
 
     const raw = await readBody(request);
+
+    // A product added on a till with no internet carries the id the till gave
+    // it, so sales made with it offline still point at it. Sending it twice
+    // (a retry after a dropped line) must not make two products.
+    const clientId = typeof (raw as { clientId?: unknown })?.clientId === "string"
+      ? (raw as { clientId: string }).clientId
+      : null;
+    if (clientId !== null && !OFFLINE_PRODUCT_ID.test(clientId)) {
+      throw new AppError("That product id isn't valid.", { status: 400 });
+    }
+    if (clientId) {
+      const already = await prisma.product.findUnique({
+        where: { id: clientId },
+        select: { id: true, name: true, sku: true, version: true, organizationId: true },
+      });
+      if (already) {
+        if (already.organizationId !== session.org.id) {
+          throw new AppError("That product id is already in use.", { status: 409 });
+        }
+        const { organizationId: _org, ...product } = already;
+        void _org;
+        return NextResponse.json({ ok: true, product, already: true }, { status: 200 });
+      }
+    }
+
     const parsed = parseProduct(raw);
     const problems = productBusinessRules(parsed);
 
@@ -91,6 +116,7 @@ export async function POST(request: Request) {
 
       const created = await tx.product.create({
         data: {
+          ...(clientId ? { id: clientId } : {}),
           organizationId: session.org.id,
           categoryId: await validCategoryId(tx, session.org.id, parsed.categoryId),
           // Someone limited to one department can only add to that department.
@@ -153,6 +179,9 @@ export async function POST(request: Request) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** Ids a till makes for products added offline: "c" and 24 to 32 lower-case letters or digits. */
+const OFFLINE_PRODUCT_ID = /^c[a-z0-9]{24,32}$/;
 
 /** A SKU nobody else in this shop is using. */
 export function uniqueSku(name: string): string {

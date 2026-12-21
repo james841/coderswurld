@@ -5,7 +5,14 @@ import { SignJWT, jwtVerify } from "jose";
 
 import { prisma } from "./db";
 import { effectivePermissions, canReprint, hasPermission } from "./permissions";
-import { PERMISSIONS, SEES_ALL_DEPARTMENTS, isDepartment, type Department } from "./constants";
+import {
+  DEFAULT_OFFLINE_SIGNIN_DAYS,
+  OFFLINE_SIGNIN_DAY_CHOICES,
+  PERMISSIONS,
+  SEES_ALL_DEPARTMENTS,
+  isDepartment,
+  type Department,
+} from "./constants";
 import { canReturnSale } from "./saleReturn";
 
 /**
@@ -25,14 +32,16 @@ import { canReturnSale } from "./saleReturn";
  *
  * Limits that keep it safe:
  *   - Only for people who may sell (pos.sell), and only for the till.
- *   - It ends after OFFLINE_PASS_DAYS. Opening the till online renews it.
+ *   - It ends after the shop's chosen number of days (Settings, Till; 30 unless
+ *     changed). Opening the till online renews it.
  *   - A password change or reset ends it at once (the pass carries a stamp of
  *     the password, and the server compares it).
  *   - A deactivated person can't use it to get a session back. Sales they made
  *     offline before that still record, because the money was taken.
  */
 
-export const OFFLINE_PASS_DAYS = 7;
+/** Used when a shop has no setting of its own (Settings, Till). */
+export const OFFLINE_PASS_DAYS = DEFAULT_OFFLINE_SIGNIN_DAYS;
 const ISSUER = "coderswurld-inventory";
 const AUDIENCE = "cw-offline-till";
 
@@ -85,6 +94,10 @@ export interface TillPermissions {
   priceOverride: boolean;
   reprint: boolean;
   returnSale: boolean;
+  /** Add a new product from the till (works offline too). */
+  createProduct: boolean;
+  /** See and enter cost prices. */
+  seeCost: boolean;
 }
 
 export function tillPermissions(user: { role: string; permissions: ReturnType<typeof effectivePermissions> }): TillPermissions {
@@ -94,6 +107,8 @@ export function tillPermissions(user: { role: string; permissions: ReturnType<ty
     priceOverride: hasPermission(user, PERMISSIONS.POS_PRICE_OVERRIDE),
     reprint: canReprint(user),
     returnSale: canReturnSale(user),
+    createProduct: hasPermission(user, PERMISSIONS.PRODUCTS_CREATE),
+    seeCost: hasPermission(user, PERMISSIONS.PRODUCTS_COST_VIEW),
   };
 }
 
@@ -112,6 +127,8 @@ export interface OfflineProfile {
   pass: string;
   /** When the pass ends (ms since 1970). */
   expiresAt: number;
+  /** How many days a pass lasts at this shop, for the messages on the till. */
+  days: number;
 }
 
 /**
@@ -133,16 +150,20 @@ export async function offlineProfile(userId: string): Promise<OfflineProfile | n
       isActive: true,
       passwordHash: true,
       organizationId: true,
-      organization: { select: { status: true, settings: { select: { departmentsEnabled: true } } } },
+      organization: {
+        select: { status: true, settings: { select: { departmentsEnabled: true, offlineSignInDays: true } } },
+      },
     },
   });
   if (!user || !user.isActive || user.organization.status !== "ACTIVE") return null;
+  const chosen = user.organization.settings?.offlineSignInDays;
+  const days = (OFFLINE_SIGNIN_DAY_CHOICES as readonly number[]).includes(chosen ?? -1) ? chosen! : OFFLINE_PASS_DAYS;
   const permissions = effectivePermissions(user.role, user.permissions);
   const carrier = { role: user.role, permissions };
   if (!hasPermission(carrier, PERMISSIONS.POS_SELL)) return null;
 
   const now = Math.floor(Date.now() / 1000);
-  const exp = now + OFFLINE_PASS_DAYS * 24 * 60 * 60;
+  const exp = now + days * 24 * 60 * 60;
   const pass = await new SignJWT({
     typ: "offline",
     org: user.organizationId,
@@ -177,6 +198,7 @@ export async function offlineProfile(userId: string): Promise<OfflineProfile | n
     permissions: tillPermissions(carrier),
     pass,
     expiresAt: exp * 1000,
+    days,
   };
 }
 

@@ -160,7 +160,8 @@ export const OFFLINE_REASON_TEXT: Record<Exclude<OfflineCheck, { ok: true }>["re
   unknown:
     "This name or email hasn't signed in on this computer with internet before. Sign in once with internet, then it works offline here.",
   wrong: "That name, email or password is not correct.",
-  expired: "Your offline sign-in on this computer has run out (it lasts 7 days). Connect to the internet and sign in once to renew it.",
+  expired:
+    "Your offline sign-in on this computer has run out. Connect to the internet and sign in once to renew it.",
   branch: "You work at another branch, and this till sells that branch's stock. Use a till at your branch.",
   unsupported: "This browser can't check passwords offline. Connect to the internet to sign in.",
 };

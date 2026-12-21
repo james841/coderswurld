@@ -31,6 +31,7 @@ import {
   Users,
   LogOut,
   Lock,
+  PackagePlus,
   Minus,
   Moon,
   Sun,
@@ -65,6 +66,14 @@ import type { PriceMode } from "@/lib/constants";
 
 import {
   applyStockDeltas,
+  applyServerStock,
+  addOfflineProduct,
+  dropNewProduct,
+  listNewProducts,
+  markNewProductStuck,
+  newProductId,
+  stuckNewProducts,
+  type NewProductRow,
   dropQueued,
   enqueueSale,
   getDeviceId,
@@ -109,6 +118,7 @@ function summarise(localId: string, r: ReceiptData, offline: boolean, cashierId:
 /** The server said 401: the sign-in has expired. Saved sales wait for the next one. */
 class SignInNeeded extends Error {}
 import PayDialog, { type PayPayload } from "./PayDialog";
+import NewProductSheet, { type NewProductInput } from "./NewProductSheet";
 import Receipt, { type ReceiptData } from "./Receipt";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -135,11 +145,17 @@ export interface PosBootstrap {
     reprint: boolean;
     /** Admins and managers: return a receipt (goods back in stock). */
     returnSale?: boolean;
+    /** Add a new product from the till, with or without internet. */
+    createProduct?: boolean;
+    /** See and enter cost prices. */
+    seeCost?: boolean;
   };
   categories: { id: string; name: string; color: string | null }[];
   /** This person's offline pass, renewed on each online open (see lib/offlinePass.ts). */
   offline?: OfflineProfile | null;
   settings: {
+    /** Supermarket and pharmacy kept apart. Missing on tills saved before this. */
+    departmentsEnabled?: boolean;
     autoWholesale: boolean;
     allowNegativeStock: boolean;
     defaultPriceMode: PriceMode;
@@ -502,6 +518,10 @@ function TillInner({
     requestAnimationFrame(() => scanRef.current?.focus());
   }, []);
 
+  // Adding a product from the till (admins, managers, storekeepers).
+  const [newProductOpen, setNewProductOpen] = useState(false);
+  const [stuckProducts, setStuckProducts] = useState<NewProductRow[]>([]);
+
   const flashMessage = useCallback((msg: string) => {
     setFlash(msg);
     window.setTimeout(
@@ -509,6 +529,101 @@ function TillInner({
       2200,
     );
   }, []);
+
+  /**
+   * Save a product typed into the New product form. With internet it goes
+   * straight to the server. Without (or if the line drops), it is kept on this
+   * computer, can be sold at once, and is sent first thing when the internet
+   * is back. Either way it appears on the till straight away.
+   */
+  const saveNewProduct = useCallback(
+    async (input: NewProductInput): Promise<string | null> => {
+      const db = dbRef.current;
+      if (!db) return "The till is still loading. Try again in a moment.";
+      const id = newProductId();
+      // Prices go as typed naira text, the same as the Products form: the
+      // server reads a bare number as kobo, which would make ₦900 into ₦9.
+      const body = {
+        ...input,
+        sellingPrice: String(input.sellingPrice),
+        costPrice: String(input.costPrice),
+        barcode: input.barcode || undefined,
+      };
+      const category = bootstrap.categories.find((c) => c.id === input.categoryId) ?? null;
+      const product: StoredProduct = {
+        id,
+        name: input.name,
+        sku: "",
+        barcode: input.barcode || null,
+        unit: input.unit,
+        categoryId: category?.id ?? null,
+        categoryName: category?.name ?? null,
+        sellingPriceKobo: Math.round(input.sellingPrice * 100),
+        wholesalePriceKobo: 0,
+        wholesaleMinQty: 12,
+        packQty: 0,
+        packPriceKobo: 0,
+        rollQty: 0,
+        rollPriceKobo: 0,
+        cartonQty: 0,
+        cartonPriceKobo: 0,
+        extraUnits: [],
+        priceChangedAt: null,
+        imageThumb: null,
+        trackExpiry: false,
+        expiryDate: null,
+        isActive: true,
+        version: 0,
+        department: input.department ?? cashier.department ?? "SUPERMARKET",
+        minStock: input.minStock,
+      };
+      const showOnTill = (p: StoredProduct) => {
+        setProducts((prev) => [...prev.filter((x) => x.id !== p.id), p]);
+        setStock((prev) => new Map(prev).set(p.id, input.openingStock));
+      };
+
+      const online = typeof navigator === "undefined" || navigator.onLine;
+      if (online && !netRecentlyFailed()) {
+        try {
+          const res = await fetchWithTimeout(
+            "/api/products",
+            { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, clientId: id }) },
+            8000,
+          );
+          const data = await res.json().catch(() => null);
+          if (res.ok) {
+            const saved: StoredProduct = {
+              ...product,
+              sku: data?.product?.sku ?? "",
+              version: data?.product?.version ?? 0,
+            };
+            await db.products.put(saved);
+            await db.stock.put({ productId: id, quantity: input.openingStock });
+            showOnTill(saved);
+            setNewProductOpen(false);
+            flashMessage(`${input.name} added`);
+            focusScan();
+            return null;
+          }
+          if (res.status !== 401 && res.status < 500) {
+            const fields = data && typeof data.fields === "object" && data.fields ? Object.values(data.fields as Record<string, string>) : [];
+            return String(fields[0] ?? data?.error ?? "Couldn't save the product.");
+          }
+          // Signed out or a server problem: keep it here and send it later.
+        } catch {
+          // No internet after all: keep it on this computer.
+        }
+      }
+
+      await addOfflineProduct(db, { id, product, input: body, openingStock: input.openingStock, createdAt: Date.now() });
+      showOnTill(product);
+      setNewProductOpen(false);
+      flashMessage(`${input.name} added. It will be sent when the internet is back.`);
+      focusScan();
+      return null;
+    },
+    [bootstrap.categories, cashier.department, flashMessage, focusScan],
+  );
 
   const loadRecent = useCallback(
     () => (dbRef.current ? listRecent(dbRef.current) : Promise.resolve([] as RecentSale[])),
@@ -658,6 +773,33 @@ function TillInner({
     let stopped = false;
 
     const flushQueue = async () => {
+      // Products added here offline go first: sales of them need them on the server.
+      for (const row of await listNewProducts(db)) {
+        const res = await fetchWithTimeout(
+          "/api/products",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ ...row.input, clientId: row.id }),
+          },
+          15000,
+        );
+        if (res.ok) {
+          await dropNewProduct(db, row.id);
+        } else if (res.status === 401) {
+          throw new SignInNeeded();
+        } else if (res.status >= 400 && res.status < 500) {
+          // Refused (a barcode already in use, say). Keep it on this computer
+          // and say so; its sales wait too, so nothing is lost.
+          const data = await res.json().catch(() => null);
+          const fields = data && typeof data.fields === "object" && data.fields ? Object.values(data.fields as Record<string, string>) : [];
+          await markNewProductStuck(db, row.id, String(fields[0] ?? data?.error ?? `Refused (${res.status}).`));
+        } else {
+          throw new Error(`Couldn't send a new product (${res.status}).`);
+        }
+      }
+      setStuckProducts(await stuckNewProducts(db));
+
       const queued = await listQueued(db);
       for (const item of queued) {
         try {
@@ -676,8 +818,9 @@ function TillInner({
           );
           if (res.ok) {
             const data = (await res.json()) as SaleResult;
-            await applyStockDeltas(db, data.stock);
+            // Off the waiting list first: the server's figure now includes this sale.
             await dropQueued(db, item.localId);
+            await applyServerStock(db, data.stock);
             if (data.sale?.receiptNo) await markSaleSent(db, item.localId, data.sale.receiptNo);
           } else if (res.status === 409) {
             // Already recorded on the server: safe to let go.
@@ -1311,10 +1454,10 @@ function TillInner({
           return;
         }
         const result = data as SaleResult;
-        await applyStockDeltas(db, result.stock);
+        const shown = await applyServerStock(db, result.stock);
         setStock((prev) => {
           const m = new Map(prev);
-          for (const s of result.stock) m.set(s.p, s.q);
+          for (const s of shown) m.set(s.p, s.q);
           return m;
         });
         const done = buildReceipt(result.sale, false);
@@ -1329,11 +1472,12 @@ function TillInner({
         // Network dropped mid-sale. Queue it under its localId (safe to replay),
         // move stock locally so the next customer sees the right figure, and give
         // the cashier a receipt marked offline. The queue flushes when back online.
-        await enqueueSale(db, localId, body);
         // Units, summed per product: 10 wholesale lots of 6 is 60 off the shelf.
         const leaving = new Map<string, number>();
         for (const r of resolved)
           leaving.set(r.line.product.id, round3((leaving.get(r.line.product.id) ?? 0) + r.units));
+        // Kept with the waiting sale, so the count stays lowered until it is sent.
+        await enqueueSale(db, localId, body, Object.fromEntries(leaving));
         const localStock = [...leaving].map(([p, units]) => ({
           p,
           q: round3((stock.get(p) ?? 0) - units),
@@ -1529,6 +1673,17 @@ function TillInner({
               <LogOut className="h-4 w-4" aria-hidden />
               <span className="hidden sm:inline">Exit till</span>
             </button>
+            {permissions.createProduct ? (
+              <button
+                type="button"
+                onClick={() => setNewProductOpen(true)}
+                title="Add a new product. Works without internet."
+                className="flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20"
+              >
+                <PackagePlus className="h-4 w-4" aria-hidden />
+                <span className="hidden sm:inline">New product</span>
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={onSignOut}
@@ -1902,6 +2057,39 @@ function TillInner({
               >
                 <X className="h-5 w-5" aria-hidden />
               </button>
+            </div>
+          </div>
+        )}
+
+        {newProductOpen && (
+          <NewProductSheet
+            categories={bootstrap.categories}
+            departmentsEnabled={Boolean(settings.departmentsEnabled)}
+            fixedDepartment={cashier.department}
+            seeCost={Boolean(permissions.seeCost)}
+            online={online}
+            onClose={() => {
+              setNewProductOpen(false);
+              focusScan();
+            }}
+            onSave={saveNewProduct}
+          />
+        )}
+
+        {stuckProducts.length > 0 && (
+          <div className="fixed inset-x-0 bottom-24 z-30 flex justify-center px-3 lg:bottom-6">
+            <div className="max-w-md rounded-2xl bg-white p-3 text-sm shadow-xl ring-2 ring-warn-500">
+              <p className="font-bold text-ink-950">
+                {stuckProducts.length === 1 ? "A product added offline" : `${stuckProducts.length} products added offline`} couldn&apos;t be saved
+              </p>
+              {stuckProducts.slice(0, 3).map((p) => (
+                <p key={p.id} className="mt-0.5 text-ink-700">
+                  <span className="font-semibold">{p.product.name}:</span> {p.stuck}
+                </p>
+              ))}
+              <p className="mt-1 text-xs text-ink-500">
+                It stays on this computer and its sales are kept. Ask an admin to fix it on the Products page.
+              </p>
             </div>
           </div>
         )}

@@ -388,6 +388,10 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
 ];
 
 /** Starting grants when a main admin creates a user with a given role. */
+/** Choices for how long offline till sign-in lasts (Settings, Till). */
+export const OFFLINE_SIGNIN_DAY_CHOICES = [7, 14, 30, 60, 90] as const;
+export const DEFAULT_OFFLINE_SIGNIN_DAYS = 30;
+
 export const DEFAULT_ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   MAIN_ADMIN: ALL_PERMISSIONS,
   SUB_ADMIN: [

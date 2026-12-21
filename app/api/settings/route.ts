@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { AppError, handle, readJson } from "@/lib/api";
 import { requireTenantApi } from "@/lib/auth";
-import { BUSINESS_TYPES, NIGERIAN_STATES, PERMISSIONS } from "@/lib/constants";
+import { BUSINESS_TYPES, NIGERIAN_STATES, OFFLINE_SIGNIN_DAY_CHOICES, PERMISSIONS } from "@/lib/constants";
 import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/permissions";
 import { RECEIPT_WIDTHS } from "@/lib/receiptDesign";
@@ -62,6 +62,10 @@ const SettingsSchema = z
     autoWholesale: z.boolean(),
     defaultPriceMode: z.enum(["RETAIL", "WHOLESALE"]),
     requireCustomerForCredit: z.boolean(),
+    offlineSignInDays: z.coerce
+      .number()
+      .int()
+      .refine((v) => (OFFLINE_SIGNIN_DAY_CHOICES as readonly number[]).includes(v), "Pick one of the choices."),
 
     // ── Alerts ──────────────────────────────────────────────────────────────
     expiryWarningDays: z.coerce

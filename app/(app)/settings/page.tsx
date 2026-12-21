@@ -1,5 +1,5 @@
 import { requireTenant } from "@/lib/auth";
-import { PERMISSIONS, getPlan } from "@/lib/constants";
+import { DEFAULT_OFFLINE_SIGNIN_DAYS, PERMISSIONS, getPlan } from "@/lib/constants";
 import { prisma } from "@/lib/db";
 import { formatDate } from "@/lib/dates";
 import { isEmailConfigured } from "@/lib/mail";
@@ -76,6 +76,7 @@ export default async function SettingsPage() {
     autoWholesale: settings?.autoWholesale ?? true,
     defaultPriceMode: settings?.defaultPriceMode === "WHOLESALE" ? "WHOLESALE" : "RETAIL",
     requireCustomerForCredit: settings?.requireCustomerForCredit ?? true,
+    offlineSignInDays: settings?.offlineSignInDays ?? DEFAULT_OFFLINE_SIGNIN_DAYS,
     expiryWarningDays: settings?.expiryWarningDays ?? 90,
     dailyReportEnabled: settings?.dailyReportEnabled ?? true,
     reportChannel: (["NONE", "EMAIL", "WHATSAPP", "BOTH"] as const).includes(

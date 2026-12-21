@@ -34,6 +34,59 @@ interface StoredMeta {
 }
 
 /** A sale made while offline, waiting to be replayed. Body is the POST payload. */
+/**
+ * A product added on this till while the internet was off. It goes into the
+ * till's own list at once (so it can be sold straight away) and waits here
+ * until it can be sent. It is sent before any sale, so sales that include it
+ * find it on the server.
+ */
+export interface NewProductRow {
+  /** The id the till gave it. The server keeps the same id. */
+  id: string;
+  /** What the till shows and sells. */
+  product: StoredProduct;
+  /** What is sent to the server (the same fields as the Add product form). */
+  input: Record<string, unknown>;
+  openingStock: number;
+  createdAt: number;
+  /** Refused by the server (a barcode already in use, for example). Kept and shown. */
+  stuck?: string;
+}
+
+/** A product id made on this computer, in the same style as the server's ids. */
+export function newProductId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(20));
+  let out = "c";
+  for (const b of bytes) out += (b % 36).toString(36);
+  return out + Date.now().toString(36).slice(-5);
+}
+
+/** Add a product made offline: into the till's list now, and onto the waiting list. */
+export async function addOfflineProduct(db: PosDexie, row: NewProductRow): Promise<void> {
+  await db.transaction("rw", db.products, db.stock, db.newProducts, async () => {
+    await db.newProducts.put(row);
+    await db.products.put(row.product);
+    await db.stock.put({ productId: row.id, quantity: row.openingStock });
+  });
+}
+
+/** Products made offline still waiting (not counting refused ones). */
+export async function listNewProducts(db: PosDexie): Promise<NewProductRow[]> {
+  return (await db.newProducts.orderBy("createdAt").toArray()).filter((p) => !p.stuck);
+}
+
+export async function stuckNewProducts(db: PosDexie): Promise<NewProductRow[]> {
+  return (await db.newProducts.toArray()).filter((p) => Boolean(p.stuck));
+}
+
+export async function dropNewProduct(db: PosDexie, id: string): Promise<void> {
+  await db.newProducts.delete(id);
+}
+
+export async function markNewProductStuck(db: PosDexie, id: string, reason: string): Promise<void> {
+  await db.newProducts.update(id, { stuck: reason });
+}
+
 export interface QueuedSale {
   localId: string;
   body: string;
@@ -45,6 +98,12 @@ export interface QueuedSale {
    * retried after a manager fixes the cause.
    */
   stuck?: string;
+  /**
+   * Pieces this sale took off the shelf, per product. The till lowers its own
+   * stock at once; this lets it keep them lowered when newer figures arrive
+   * from the server before the sale itself has been sent.
+   */
+  units?: Record<string, number>;
 }
 
 /**
@@ -87,6 +146,7 @@ export class PosDexie extends Dexie {
   stock!: Table<StoredStock, string>;
   meta!: Table<StoredMeta, string>;
   queue!: Table<QueuedSale, string>;
+  newProducts!: Table<NewProductRow, string>;
   recent!: Table<RecentSale, string>;
 
   constructor(name: string) {
@@ -107,6 +167,15 @@ export class PosDexie extends Dexie {
       meta: "key",
       queue: "localId, createdAt",
       recent: "localId, soldAt",
+    });
+    // v3: products added on this till with no internet, waiting to be sent.
+    this.version(3).stores({
+      products: "id, barcode, sku, name, categoryId",
+      stock: "productId",
+      meta: "key",
+      queue: "localId, createdAt",
+      recent: "localId, soldAt",
+      newProducts: "id, createdAt",
     });
   }
 }
@@ -319,6 +388,8 @@ export async function runSync(
   let changed = 0;
   let stockChanged = 0;
   let total = 0;
+  // Sales made here but not yet on the server: keep their pieces off the count.
+  const owed = await pendingUnits(db);
 
   for (let page = 0; page < 1000; page++) {
     const params = new URLSearchParams(base);
@@ -352,9 +423,33 @@ export async function runSync(
 
       if (isFirst && data.stockFull) await db.stock.clear();
       if (data.stock.length) {
-        await db.stock.bulkPut(data.stock.map((s) => ({ productId: s.p, quantity: s.q })));
+        await db.stock.bulkPut(
+          data.stock.map((s) => ({
+            productId: s.p,
+            quantity: Math.round((s.q - (owed.get(s.p) ?? 0)) * 1000) / 1000,
+          })),
+        );
       }
     });
+
+    // A full refresh empties the list: put back products made here that the
+    // server doesn't have yet, with their stock less what has been sold of them.
+    if (isFirst && (data.full || data.stockFull)) {
+      const waiting = await db.newProducts.toArray();
+      if (waiting.length) {
+        await db.transaction("rw", db.products, db.stock, async () => {
+          for (const w of waiting) {
+            if (data.full) await db.products.put(w.product);
+            if (data.stockFull) {
+              await db.stock.put({
+                productId: w.id,
+                quantity: Math.round((w.openingStock - (owed.get(w.id) ?? 0)) * 1000) / 1000,
+              });
+            }
+          }
+        });
+      }
+    }
 
     changed += data.upserts.length;
     stockChanged += data.stock.length;
@@ -403,8 +498,41 @@ export async function applyStockDeltas(db: PosDexie, stock: CatalogStock[]): Pro
 // Offline queue — a safety net; the full replay engine lands with the PWA work
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function enqueueSale(db: PosDexie, localId: string, body: string): Promise<void> {
-  await db.queue.put({ localId, body, createdAt: Date.now() });
+export async function enqueueSale(
+  db: PosDexie,
+  localId: string,
+  body: string,
+  units?: Record<string, number>,
+): Promise<void> {
+  await db.queue.put({ localId, body, createdAt: Date.now(), ...(units ? { units } : {}) });
+}
+
+/**
+ * Pieces still owed by sales made on this computer that the server hasn't
+ * recorded yet (waiting or stuck), per product. Stuck sales count too: the
+ * goods left the shelf even if the server hasn't accepted the sale.
+ */
+export async function pendingUnits(db: PosDexie): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (const q of await db.queue.toArray()) {
+    for (const [p, n] of Object.entries(q.units ?? {})) {
+      if (Number.isFinite(n)) out.set(p, Math.round(((out.get(p) ?? 0) + n) * 1000) / 1000);
+    }
+  }
+  return out;
+}
+
+/**
+ * Save stock figures that came from the server, less what this computer's
+ * unsent sales took. So the count on this computer always matches the shelf,
+ * even before those sales reach the server. Returns the figures saved.
+ */
+export async function applyServerStock(db: PosDexie, stock: CatalogStock[]): Promise<CatalogStock[]> {
+  if (!stock.length) return [];
+  const owed = await pendingUnits(db);
+  const shown = stock.map((s) => ({ p: s.p, q: Math.round((s.q - (owed.get(s.p) ?? 0)) * 1000) / 1000 }));
+  await db.stock.bulkPut(shown.map((s) => ({ productId: s.p, quantity: s.q })));
+  return shown;
 }
 
 /** Sales still waiting to be sent (not counting stuck ones). */

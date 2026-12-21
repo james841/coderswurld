@@ -241,6 +241,9 @@ model OrgSettings {
   /// Selling below zero stock. Off by default: a shop that lets stock go
   /// negative can never trust its own figures again.
   allowNegativeStock Boolean @default(false)
+  /// How many days a person can keep signing in to the till on a computer with
+  /// no internet, after their last sign-in there with internet (7 to 90).
+  offlineSignInDays  Int     @default(30)
   /// Auto-switch to the wholesale price once a line hits Product.wholesaleMinQty.
   autoWholesale      Boolean @default(true)
   /// RETAIL | WHOLESALE — what a new sale starts as.

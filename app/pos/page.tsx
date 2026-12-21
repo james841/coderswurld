@@ -50,6 +50,7 @@ export default async function PosPage() {
     prisma.orgSettings.findUnique({
       where: { organizationId: session.org.id },
       select: {
+        departmentsEnabled: true,
         autoWholesale: true,
         allowNegativeStock: true,
         defaultPriceMode: true,
@@ -104,12 +105,15 @@ export default async function PosPage() {
       priceOverride: hasPermission(session.user, PERMISSIONS.POS_PRICE_OVERRIDE),
       reprint: canReprint(session.user),
       returnSale: canReturnSale(session.user),
+      createProduct: hasPermission(session.user, PERMISSIONS.PRODUCTS_CREATE),
+      seeCost: hasPermission(session.user, PERMISSIONS.PRODUCTS_COST_VIEW),
     },
     categories: categories.map((c) => ({ id: c.id, name: c.name, color: c.color })),
     // A fresh offline pass for whoever opened the till, so their offline
     // sign-in on this computer keeps renewing while they work online.
     offline: await offlineProfile(session.user.id).catch(() => null),
     settings: {
+      departmentsEnabled: settings?.departmentsEnabled ?? false,
       autoWholesale: settings?.autoWholesale ?? true,
       allowNegativeStock: settings?.allowNegativeStock ?? false,
       defaultPriceMode: (settings?.defaultPriceMode === "WHOLESALE" ? "WHOLESALE" : "RETAIL"),
