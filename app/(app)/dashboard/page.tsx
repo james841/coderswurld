@@ -2,16 +2,14 @@ import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import {
   AlertTriangle,
-  Banknote,
+  ArrowDownRight,
+  ArrowUpRight,
   CalendarClock,
+  Check,
   Coins,
   Package,
   PackageX,
-  Receipt,
   ReceiptText,
-  ShoppingBasket,
-  Store,
-  TrendingUp,
   Trophy,
   UserRound,
   Wallet,
@@ -19,9 +17,8 @@ import {
 
 import { EmptyState } from "@/components/ui/EmptyState";
 import { NoAccess } from "@/components/ui/NoAccess";
-import { PageHeader } from "@/components/ui/PageHeader";
 import { QuickActions } from "@/components/dashboard/QuickActions";
-import { RevealSection } from "@/components/motion";
+import { CountUp, RevealSection } from "@/components/motion";
 import { StatTile, percentChange } from "@/components/ui/StatTile";
 import { requireTenant } from "@/lib/auth";
 import {
@@ -338,7 +335,6 @@ export default async function DashboardPage() {
   const salesToday = todayTotals._count._all;
   const salesYesterday = yesterdayTotals._count._all;
   const profitToday = todayTotals._sum.profitKobo ?? 0;
-  const profitYesterday = yesterdayTotals._sum.profitKobo ?? 0;
   const itemsToday = todayItems._sum.quantity ?? 0;
   const creditToday = todayTotals._sum.balanceKobo ?? 0;
 
@@ -372,6 +368,26 @@ export default async function DashboardPage() {
     };
   });
   const chartPeak = Math.max(...chart.map((d) => d.revenue), 1);
+  const chartScale = niceCeil(chartPeak);
+  const bestDay = chart.reduce<(typeof chart)[number] | null>(
+    (best, d) => (!best || d.revenue > best.revenue ? d : best),
+    null,
+  );
+  const PAY_COLORS = ["bg-navy-700", "bg-navy-400", "bg-navy-200", "bg-ink-400", "bg-ink-200"];
+  const payments = byMethod
+    .slice()
+    .sort((a, b) => (b._sum.totalKobo ?? 0) - (a._sum.totalKobo ?? 0))
+    .map((row, i) => {
+      const amount = row._sum.totalKobo ?? 0;
+      return {
+        method: row.paymentMethod,
+        label: PAYMENT_METHOD_LABELS[row.paymentMethod as PaymentMethod] ?? row.paymentMethod,
+        amount,
+        count: row._count._all,
+        share: revenueToday > 0 ? (amount / revenueToday) * 100 : 0,
+        color: PAY_COLORS[Math.min(i, PAY_COLORS.length - 1)]!,
+      };
+    });
   const chartTotal = chart.reduce((sum, d) => sum + d.revenue, 0);
 
   const attention =
@@ -379,6 +395,32 @@ export default async function DashboardPage() {
     (canSeeStock ? lowStock + outOfStock : 0);
 
   const brandNew = productCount === 0;
+
+  const revenueDelta = percentChange(revenueToday, revenueYesterday);
+  const heroFigures: { label: string; value: string; note: string; href?: string }[] = [
+    {
+      label: "Sales",
+      value: salesToday.toLocaleString("en-NG"),
+      note: `${salesYesterday} yesterday`,
+      href: canSeeSales ? "/sales" : undefined,
+    },
+    {
+      label: "Items sold",
+      value: itemsToday.toLocaleString("en-NG", { maximumFractionDigits: 2 }),
+      note: salesToday > 0 ? `${(itemsToday / salesToday).toFixed(1)} per sale` : "none yet",
+    },
+    canSeeProfit
+      ? {
+          label: "Profit",
+          value: formatNairaCompact(profitToday),
+          note: revenueToday > 0 ? `${Math.round((profitToday / revenueToday) * 100)}% margin` : "none yet",
+        }
+      : {
+          label: "Average sale",
+          value: salesToday > 0 ? formatNairaCompact(Math.round(revenueToday / salesToday)) : "None",
+          note: "per sale",
+        },
+  ];
 
   // The hour in the shop's own timezone, not the server's: a server in Europe
   // must not wish a Lagos shop good morning at lunchtime.
@@ -389,10 +431,89 @@ export default async function DashboardPage() {
 
   return (
     <>
-      <PageHeader
-        title={`${greeting}${user.name ? `, ${user.name.split(" ")[0]}` : ""}`}
-        subtitle={`${formatDate(now, tz)}${branch ? ` · ${branch.name}` : org.name ? ` · ${org.name}` : ""}`}
-      />
+      {/*
+        The one panel the eye lands on: how today is going, in one number,
+        against yesterday. Flat navy, white type. Everything else on the page
+        stays white so this reads first.
+      */}
+      <section
+        aria-labelledby="today-title"
+        className="mb-5 overflow-hidden rounded-2xl bg-navy-950 text-white ring-1 ring-white/10"
+      >
+        <div className="grid gap-6 p-5 sm:p-7 lg:grid-cols-[1.25fr_1fr] lg:items-end">
+          <div className="min-w-0">
+            <h1 id="today-title" className="text-2xl font-bold tracking-tight text-balance text-white sm:text-[1.75rem]">
+              {greeting}
+              {user.name ? `, ${user.name.split(" ")[0]}` : ""}
+            </h1>
+            <p className="mt-1 text-sm text-white/70">
+              {formatDate(now, tz)}
+              {branch ? ` at ${branch.name}` : org.name ? ` at ${org.name}` : ""}
+            </p>
+
+            <p className="mt-7 text-sm font-medium text-white/75">Taken today</p>
+            <p className="mt-1 text-[2.5rem] leading-none font-bold tracking-tight tabular sm:text-5xl">
+              <CountUp value={revenueToday} kind="naira" />
+            </p>
+            <p className="mt-3 flex flex-wrap items-center gap-x-1.5 text-sm text-white/80">
+              {revenueDelta === null ? (
+                <>Nothing was sold yesterday, so there&apos;s nothing to compare with yet.</>
+              ) : revenueToday === 0 ? (
+                revenueYesterday === 0 ? (
+                  <>No sales yet today. Yesterday was quiet too.</>
+                ) : (
+                  <span>
+                    No sales yet today. Yesterday you took{" "}
+                    <span className="tabular font-semibold text-white">{formatNaira(revenueYesterday)}</span>.
+                  </span>
+                )
+              ) : (
+                <>
+                  <span
+                    className={`inline-flex items-center gap-0.5 font-bold ${
+                      revenueDelta >= 0 ? "text-good-200" : "text-bad-200"
+                    }`}
+                  >
+                    {revenueDelta >= 0 ? (
+                      <ArrowUpRight className="size-4" />
+                    ) : (
+                      <ArrowDownRight className="size-4" />
+                    )}
+                    {Math.abs(Math.round(revenueDelta))}%
+                  </span>
+                  {revenueDelta >= 0 ? "more than" : "less than"} yesterday&apos;s{" "}
+                  <span className="tabular font-semibold text-white">{formatNaira(revenueYesterday)}</span>
+                </>
+              )}
+            </p>
+          </div>
+
+          <dl className="grid grid-cols-3 gap-2 sm:gap-3">
+            {heroFigures.map((f) => {
+              const inner = (
+                <>
+                  <dt className="text-xs font-medium text-white/70">{f.label}</dt>
+                  <dd className="mt-1 truncate text-lg font-bold tabular text-white sm:text-xl">{f.value}</dd>
+                  <dd className="mt-0.5 truncate text-xs text-white/65">{f.note}</dd>
+                </>
+              );
+              return f.href ? (
+                <Link
+                  key={f.label}
+                  href={f.href}
+                  className="min-w-0 rounded-xl bg-white/[0.07] p-3 transition-colors duration-150 hover:bg-white/[0.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:p-4"
+                >
+                  {inner}
+                </Link>
+              ) : (
+                <div key={f.label} className="min-w-0 rounded-xl bg-white/[0.07] p-3 sm:p-4">
+                  {inner}
+                </div>
+              );
+            })}
+          </dl>
+        </div>
+      </section>
 
       {/*
         The four things people come here to DO, before any of the things they
@@ -471,8 +592,8 @@ export default async function DashboardPage() {
 
       {/* ── What needs attention ──────────────────────────────────────────── */}
       {attention > 0 ? (
-        <RevealSection className="mb-4">
-          <h2 className="section-title mb-2">Needs attention</h2>
+        <RevealSection className="mb-5">
+          <h2 className="mb-3 text-base font-bold text-ink-950">Needs your attention</h2>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {canSeeProducts && expiredCount > 0 ? (
               <StatTile
@@ -517,176 +638,153 @@ export default async function DashboardPage() {
           </div>
         </RevealSection>
       ) : canSeeStock || canSeeProducts ? (
-        <p className="mb-4 flex items-center gap-2 text-sm text-ink-500">
-          <span className="size-1.5 rounded-full bg-good-500" />
+        <p className="mb-5 flex items-center gap-2 text-sm text-ink-600">
+          <span className="grid size-5 place-items-center rounded-full bg-good-50 text-good-700">
+            <Check className="size-3.5" />
+          </span>
           Nothing expiring, nothing running out. Stock and expiry dates are being
           watched.
         </p>
       ) : null}
 
-      {/* ── Today ─────────────────────────────────────────────────────────── */}
-      <RevealSection className="mb-4">
-        <h2 className="section-title mb-2">Today</h2>
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <StatTile
-            icon={Banknote}
-            label="Sales today"
-            value={formatNaira(revenueToday)}
-            count={{ value: revenueToday, kind: "naira" }}
-            delta={percentChange(revenueToday, revenueYesterday)}
-            note="vs yesterday"
-            accent
-          />
-          <StatTile
-            icon={Receipt}
-            label="Transactions"
-            value={String(salesToday)}
-            count={{ value: salesToday, kind: "number" }}
-            delta={percentChange(salesToday, salesYesterday)}
-            note="vs yesterday"
-            href={canSeeSales ? "/sales" : undefined}
-          />
-          <StatTile
-            icon={ShoppingBasket}
-            label="Items sold"
-            value={itemsToday.toLocaleString("en-NG", { maximumFractionDigits: 2 })}
-            note={
-              salesToday > 0
-                ? `${(itemsToday / salesToday).toFixed(1)} per sale`
-                : "nothing yet today"
-            }
-          />
-          {canSeeProfit ? (
-            <StatTile
-              icon={TrendingUp}
-              label="Profit today"
-              value={formatNaira(profitToday)}
-              count={{ value: profitToday, kind: "naira" }}
-              delta={percentChange(profitToday, profitYesterday)}
-              note={
-                revenueToday > 0
-                  ? `${Math.round((profitToday / revenueToday) * 100)}% margin`
-                  : "vs yesterday"
-              }
-              tone={profitToday < 0 ? "bad" : "plain"}
-            />
-          ) : (
-            <StatTile
-              icon={Coins}
-              label="Average sale"
-              value={salesToday > 0 ? formatNaira(Math.round(revenueToday / salesToday)) : "—"}
-              note={salesToday > 0 ? "per transaction" : "nothing yet today"}
-            />
-          )}
-        </div>
-      </RevealSection>
-
       {/* ── Two columns: the 14-day trend, and how today was paid ─────────── */}
-      <RevealSection className="mb-4 grid gap-3 lg:grid-cols-[1.6fr_1fr]">
+      <RevealSection className="mb-5 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
         <div className="card card-pad">
-          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-bold text-ink-900">Last {SERIES_DAYS} days</h2>
-            <p className="text-xs text-ink-500">
-              <span className="tabular font-semibold text-ink-800">
-                {formatNaira(chartTotal)}
-              </span>{" "}
-              in total
-            </p>
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+            <div>
+              <h2 className="text-base font-bold text-ink-950">Sales, last {SERIES_DAYS} days</h2>
+              <p className="mt-0.5 text-sm text-ink-600">
+                <span className="tabular font-semibold text-ink-950">{formatNaira(chartTotal)}</span> in total
+                {chartTotal > 0 ? (
+                  <>
+                    , about{" "}
+                    <span className="tabular font-semibold text-ink-950">
+                      {formatNairaCompact(Math.round(chartTotal / SERIES_DAYS / 100) * 100)}
+                    </span>{" "}
+                    a day
+                  </>
+                ) : null}
+              </p>
+            </div>
+            {bestDay && bestDay.revenue > 0 ? (
+              <p className="text-right text-sm text-ink-600">
+                Best day
+                <span className="block tabular font-semibold text-ink-950">
+                  {formatNaira(bestDay.revenue)}{" "}
+                  <span className="font-normal text-ink-500">on {formatDayShort(bestDay.date, tz)}</span>
+                </span>
+              </p>
+            ) : null}
           </div>
 
           {chartTotal === 0 ? (
-            <p className="py-8 text-center text-sm text-ink-400">
+            <p className="py-10 text-center text-sm text-ink-500">
               No sales recorded in this period yet.
             </p>
           ) : (
             <>
               {/*
-                Bars, not a line chart and not a charting library. Fourteen
-                numbers do not justify shipping 50KB of JavaScript to a shop
-                owner on a metered connection, and a bar you can point at with a
-                finger reads better on a phone than a line you can't.
+                Bars, not a charting library: fourteen numbers don't justify
+                50KB of JavaScript on a metered connection. Three light guide
+                lines give the bars a scale; today is the dark bar.
               */}
-              <div className="flex h-36 items-end gap-1.5" role="img" aria-label={`Daily sales for the last ${SERIES_DAYS} days`}>
-                {chart.map((day) => {
-                  const height = Math.max((day.revenue / chartPeak) * 100, day.revenue > 0 ? 3 : 1.5);
-                  return (
-                    <div key={day.key} className="group relative flex h-full flex-1 flex-col justify-end">
-                      <div
-                        className={`w-full rounded-t-sm ${
-                          day.isToday
-                            ? "bg-brand-700"
-                            : day.revenue > 0
-                              ? "bg-brand-300 group-hover:bg-brand-500"
-                              : "bg-ink-100"
-                        }`}
-                        style={{ height: `${height}%` }}
-                      />
-                      {/* Hover detail. On touch there's the table below. */}
-                      <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 hidden -translate-x-1/2 whitespace-nowrap rounded-md bg-ink-950 px-2 py-1 text-xs font-semibold text-white group-hover:block">
-                        {formatNaira(day.revenue)}
-                        <span className="ml-1.5 font-normal text-ink-300">
-                          {formatDayShort(day.date, tz)}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="flex gap-2">
+                <div className="flex h-44 w-11 shrink-0 flex-col justify-between text-right text-xs tabular text-ink-500">
+                  <span className="-translate-y-1/2">{formatNairaCompact(chartScale)}</span>
+                  <span>{formatNairaCompact(chartScale / 2)}</span>
+                  <span className="translate-y-1/2">₦0</span>
+                </div>
+                <div className="relative h-44 flex-1">
+                  <div aria-hidden className="absolute inset-x-0 top-0 border-t border-dashed border-ink-100" />
+                  <div aria-hidden className="absolute inset-x-0 top-1/2 border-t border-dashed border-ink-100" />
+                  <div aria-hidden className="absolute inset-x-0 bottom-0 border-t border-ink-200" />
+                  <div
+                    className="relative flex h-full items-end gap-1 sm:gap-1.5"
+                    role="img"
+                    aria-label={`Daily sales for the last ${SERIES_DAYS} days`}
+                  >
+                    {chart.map((day) => {
+                      const height = day.revenue > 0 ? Math.max((day.revenue / chartScale) * 100, 3) : 0;
+                      return (
+                        <div key={day.key} className="group relative flex h-full flex-1 flex-col justify-end">
+                          {day.revenue > 0 ? (
+                            <div
+                              className={`w-full rounded-t-md transition-colors duration-150 ${
+                                day.isToday ? "bg-navy-700" : "bg-navy-200 group-hover:bg-navy-400"
+                              }`}
+                              style={{ height: `${height}%` }}
+                            />
+                          ) : (
+                            <div className="mx-auto h-1 w-1 rounded-full bg-ink-200" />
+                          )}
+                          <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 hidden -translate-x-1/2 rounded-lg bg-ink-950 px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap text-white shadow-lg group-hover:block">
+                            {formatNaira(day.revenue)}
+                            <span className="ml-1.5 font-normal text-ink-300">
+                              {day.sales} {day.sales === 1 ? "sale" : "sales"}, {formatDayShort(day.date, tz)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
-              <div className="mt-2 flex justify-between text-xs text-ink-400">
-                <span>{formatDayShort(chart[0]!.date, tz)}</span>
-                <span className="font-semibold text-ink-600">Today</span>
+              <div className="mt-2 flex gap-2">
+                <span className="w-11 shrink-0" />
+                <div className="flex flex-1 gap-1 text-center text-xs tabular text-ink-500 sm:gap-1.5">
+                  {chart.map((day, i) => (
+                    <span
+                      key={day.key}
+                      className={`flex-1 ${day.isToday ? "font-semibold text-ink-950" : ""} ${
+                        i === 0 || day.isToday ? "" : "hidden sm:block"
+                      }`}
+                    >
+                      {day.isToday ? "Today" : day.date.toLocaleDateString("en-NG", { timeZone: tz, day: "numeric" })}
+                    </span>
+                  ))}
+                </div>
               </div>
             </>
           )}
         </div>
 
         <div className="card card-pad">
-          <h2 className="mb-3 text-sm font-bold text-ink-900">How today was paid</h2>
-          {byMethod.length === 0 ? (
-            <p className="py-6 text-center text-sm text-ink-400">Nothing taken yet today.</p>
+          <h2 className="text-base font-bold text-ink-950">How today was paid</h2>
+          {payments.length === 0 ? (
+            <p className="py-10 text-center text-sm text-ink-500">Nothing taken yet today.</p>
           ) : (
-            <ul className="space-y-2.5">
-              {byMethod
-                .slice()
-                .sort((a, b) => (b._sum.totalKobo ?? 0) - (a._sum.totalKobo ?? 0))
-                .map((row) => {
-                  const amount = row._sum.totalKobo ?? 0;
-                  const share = revenueToday > 0 ? (amount / revenueToday) * 100 : 0;
-                  return (
-                    <li key={row.paymentMethod}>
-                      <div className="flex items-baseline justify-between gap-2 text-sm">
-                        <span className="truncate font-medium text-ink-800">
-                          {PAYMENT_METHOD_LABELS[row.paymentMethod as PaymentMethod] ??
-                            row.paymentMethod}
-                        </span>
-                        <span className="tabular shrink-0 font-semibold text-ink-950">
-                          {formatNaira(amount)}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex items-center gap-2">
-                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-ink-100">
-                          <div
-                            className="h-full rounded-full bg-brand-500"
-                            style={{ width: `${Math.max(share, 1)}%` }}
-                          />
-                        </div>
-                        <span className="tabular w-16 shrink-0 text-right text-xs text-ink-500">
-                          {row._count._all} {row._count._all === 1 ? "sale" : "sales"}
-                        </span>
-                      </div>
-                    </li>
-                  );
-                })}
-            </ul>
+            <>
+              {/* One bar split by method, then the same split spelled out. */}
+              <div className="mt-4 flex h-3 gap-0.5 overflow-hidden rounded-full" aria-hidden>
+                {payments.map((row) => (
+                  <span
+                    key={row.method}
+                    className={`h-full ${row.color}`}
+                    style={{ width: `${Math.max(row.share, 2)}%` }}
+                  />
+                ))}
+              </div>
+              <ul className="mt-4 flex flex-col gap-3">
+                {payments.map((row) => (
+                  <li key={row.method} className="flex items-center gap-3 text-sm">
+                    <span className={`size-2.5 shrink-0 rounded-full ${row.color}`} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium text-ink-900">{row.label}</span>
+                      <span className="block text-xs text-ink-500">
+                        {row.count} {row.count === 1 ? "sale" : "sales"}, {Math.round(row.share)}%
+                      </span>
+                    </span>
+                    <span className="tabular shrink-0 font-semibold text-ink-950">{formatNaira(row.amount)}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
 
           {creditToday > 0 ? (
-            <p className="mt-3 border-t border-hairline pt-3 text-xs leading-relaxed text-ink-500">
-              <span className="font-semibold text-warn-700">
-                {formatNaira(creditToday)}
-              </span>{" "}
-              of today&apos;s total hasn&apos;t been collected yet — it went out on
-              credit.
+            <p className="mt-4 rounded-lg bg-warn-50 px-3 py-2.5 text-sm leading-relaxed text-ink-700">
+              <span className="font-semibold text-warn-700">{formatNaira(creditToday)}</span> of today&apos;s
+              total went out on credit and hasn&apos;t been collected yet.
             </p>
           ) : null}
         </div>
@@ -694,15 +792,15 @@ export default async function DashboardPage() {
 
       {/* ── Who sold what today ───────────────────────────────────────────── */}
       {canSeeStaffFigures ? (
-        <RevealSection className="mb-4">
+        <RevealSection className="mb-5">
           <div className="card overflow-hidden">
             <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-hairline px-4 py-3">
               <div>
-                <h2 className="text-sm font-bold text-ink-900">Today, by cashier</h2>
+                <h2 className="text-base font-bold text-ink-950">Today, by cashier</h2>
                 <p className="text-xs text-ink-500">Click a cashier to see every product they sold</p>
               </div>
               {canSeeSales ? (
-                <Link href="/sales" className="text-xs font-semibold text-brand-700 hover:underline">
+                <Link href="/sales" className="text-sm font-semibold text-navy-700 hover:underline">
                   All sales
                 </Link>
               ) : null}
@@ -788,12 +886,12 @@ export default async function DashboardPage() {
       ) : null}
 
       {/* ── Recent sales + best sellers ───────────────────────────────────── */}
-      <RevealSection className="mb-4 grid gap-3 lg:grid-cols-2">
+      <RevealSection className="mb-5 grid gap-3 lg:grid-cols-2">
         <div className="card overflow-hidden">
           <div className="flex items-baseline justify-between gap-2 border-b border-hairline px-4 py-3">
-            <h2 className="text-sm font-bold text-ink-900">Latest sales</h2>
+            <h2 className="text-base font-bold text-ink-950">Latest sales</h2>
             {canSeeSales ? (
-              <Link href="/sales" className="text-xs font-semibold text-brand-700 hover:underline">
+              <Link href="/sales" className="text-sm font-semibold text-navy-700 hover:underline">
                 See all
               </Link>
             ) : null}
@@ -838,7 +936,7 @@ export default async function DashboardPage() {
                 return (
                   <li key={sale.id}>
                     {canSeeSales ? (
-                      <Link href={`/sales/${sale.id}`} className="block hover:bg-brand-50">
+                      <Link href={`/sales/${sale.id}`} className="block hover:bg-ink-50">
                         {row}
                       </Link>
                     ) : (
@@ -853,7 +951,7 @@ export default async function DashboardPage() {
 
         <div className="card overflow-hidden">
           <div className="border-b border-hairline px-4 py-3">
-            <h2 className="text-sm font-bold text-ink-900">Today&apos;s best sellers</h2>
+            <h2 className="text-base font-bold text-ink-950">Today&apos;s best sellers</h2>
           </div>
 
           {topProducts.length === 0 ? (
@@ -866,7 +964,7 @@ export default async function DashboardPage() {
                 <li key={row.productName} className="flex items-center gap-3 px-4 py-2.5">
                   <span
                     className={`grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold ${
-                      index === 0 ? "bg-brand-50 text-brand-700" : "bg-ink-50 text-ink-500"
+                      index === 0 ? "bg-navy-50 text-navy-700" : "bg-ink-50 text-ink-600"
                     }`}
                   >
                     {index === 0 ? <Trophy className="size-3.5" /> : index + 1}
@@ -875,11 +973,21 @@ export default async function DashboardPage() {
                     <span className="block truncate text-sm font-medium text-ink-900">
                       {row.productName}
                     </span>
-                    <span className="tabular mt-0.5 block text-xs text-ink-500">
-                      {(row._sum.quantity ?? 0).toLocaleString("en-NG", {
-                        maximumFractionDigits: 2,
-                      })}{" "}
-                      sold
+                    <span className="mt-1.5 flex items-center gap-2">
+                      <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-ink-100">
+                        <span
+                          className={`block h-full rounded-full ${index === 0 ? "bg-navy-700" : "bg-navy-300"}`}
+                          style={{
+                            width: `${Math.max(
+                              ((row._sum.lineTotalKobo ?? 0) / Math.max(topProducts[0]?._sum.lineTotalKobo ?? 1, 1)) * 100,
+                              4,
+                            )}%`,
+                          }}
+                        />
+                      </span>
+                      <span className="tabular shrink-0 text-xs text-ink-500">
+                        {(row._sum.quantity ?? 0).toLocaleString("en-NG", { maximumFractionDigits: 2 })} sold
+                      </span>
                     </span>
                   </span>
                   <span className="tabular shrink-0 text-sm font-semibold text-ink-950">
@@ -895,7 +1003,7 @@ export default async function DashboardPage() {
       {/* ── Money owed and money out ──────────────────────────────────────── */}
       {canSeeDebt || canSeeExpenses ? (
         <RevealSection>
-          <h2 className="section-title mb-2">The rest of the business</h2>
+          <h2 className="mb-3 text-base font-bold text-ink-950">Money owed and money out</h2>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {canSeeDebt ? (
               <StatTile
@@ -951,4 +1059,14 @@ function initials(name: string): string {
   if (parts.length === 0) return "?";
   if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
   return `${parts[0]![0]}${parts[parts.length - 1]![0]}`.toUpperCase();
+}
+
+/** The next round number at or above n, for the chart's top line: 4,180 → 5,000. */
+function niceCeil(n: number): number {
+  if (n <= 0) return 1;
+  const mag = 10 ** Math.floor(Math.log10(n));
+  for (const step of [1, 2, 2.5, 5, 10]) {
+    if (step * mag >= n) return step * mag;
+  }
+  return 10 * mag;
 }

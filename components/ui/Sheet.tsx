@@ -139,7 +139,7 @@ export function Toggle({
           onChange={(e) => onChange(e.target.checked)}
         />
         <span className="h-6 w-11 rounded-full bg-ink-300 transition-colors peer-checked:bg-navy-700 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-navy-600" />
-        <span className="pointer-events-none absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow-[var(--shadow-card)] transition-transform peer-checked:translate-x-5" />
+        <span className="pointer-events-none absolute left-0.5 top-0.5 size-5 rounded-full bg-white keep-white shadow-[var(--shadow-card)] transition-transform peer-checked:translate-x-5" />
       </span>
     </label>
   );

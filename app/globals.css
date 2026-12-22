@@ -893,52 +893,109 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --color-canvas: #0a1222;
-  --color-surface: #101b31;
-  --color-hairline: #22314f;
+  /* Charcoal with a faint cool tint, not deep blue: blue is kept for the
+     things that mean something (links, selected items, the dashboard panel),
+     so they stand out instead of melting into a blue page. */
+  --color-canvas: #0e1014;
+  --color-surface: #16191f;
+  --color-hairline: #272c35;
 
-  --color-ink-50: #15213a;
-  --color-ink-100: #1b2945;
-  --color-ink-200: #2a3a5c;
-  --color-ink-300: #3d5078;
-  --color-ink-400: #7286ad;
-  --color-ink-500: #91a2c4;
-  --color-ink-600: #aebcd8;
-  --color-ink-700: #c8d3ea;
-  --color-ink-800: #dce4f4;
-  --color-ink-900: #ebf0fa;
-  --color-ink-950: #f6f8fd;
+  --color-ink-50: #1b1f26;
+  --color-ink-100: #222731;
+  --color-ink-200: #303744;
+  --color-ink-300: #455063;
+  --color-ink-400: #7d8797;
+  --color-ink-500: #9aa3b2;
+  --color-ink-600: #b6bdc9;
+  --color-ink-700: #cfd4dd;
+  --color-ink-800: #e1e5eb;
+  --color-ink-900: #eef0f4;
+  --color-ink-950: #f7f8fa;
 
-  --color-navy-50: #142a55;
-  --color-navy-100: #1a3466;
-  --color-navy-200: #254683;
-  --color-navy-300: #3a5ea6;
+  --color-navy-50: #16223d;
+  --color-navy-100: #1b2a4b;
+  --color-navy-200: #24396a;
+  --color-navy-300: #33508f;
 
-  --color-brand-50: #2d1b10;
-  --color-brand-100: #3d2514;
+  --color-brand-50: #2a1c13;
+  --color-brand-100: #3a2617;
   --color-brand-200: #5c3618;
   --color-brand-300: #7a4519;
 
-  --color-sell-50: #2c1518;
-  --color-sell-100: #3d1b1f;
+  --color-sell-50: #2a1618;
+  --color-sell-100: #3b1c20;
 
-  --color-good-50: #0e2a20;
-  --color-good-100: #13392b;
-  --color-good-200: #1a4d39;
+  --color-good-50: #10241c;
+  --color-good-100: #153326;
+  --color-good-200: #1c4a36;
 
-  --color-warn-50: #2b2310;
-  --color-warn-100: #3b2f13;
-  --color-warn-200: #5a4616;
+  --color-warn-50: #2a2212;
+  --color-warn-100: #392e15;
+  --color-warn-200: #574517;
 
-  --color-bad-50: #2c1518;
-  --color-bad-100: #3d1b1f;
+  --color-bad-50: #2a1618;
+  --color-bad-100: #3b1c20;
   --color-bad-200: #5a2328;
 
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35);
-  --shadow-raised: 0 8px 24px -8px rgb(0 0 0 / 0.55);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-raised: 0 8px 24px -8px rgb(0 0 0 / 0.6);
 
   background-color: var(--color-canvas);
   color: var(--color-ink-900);
+}
+
+/* Text fields: a step lighter than the card, with a border you can see
+   (3.2:1 against the card), so an empty field never looks like empty space. */
+[data-theme="dark"] :is(.input, .select, .textarea) {
+  background-color: var(--color-ink-50);
+  border-color: #5f6a7d;
+}
+[data-theme="dark"] :is(.input, .select, .textarea):focus {
+  border-color: var(--color-brand-500);
+}
+[data-theme="dark"] .input[aria-invalid="true"] {
+  border-color: var(--color-bad-500);
+}
+[data-theme="dark"] :is(.input, .select, .textarea):disabled {
+  background-color: var(--color-canvas);
+  border-color: var(--color-ink-200);
+}
+
+/* Boxes written as plain white (pop-ups, menus, price boxes in the product
+   form) take the card colour, or their light text would sit on white. */
+[data-theme="dark"] .bg-white:not(.keep-white) {
+  background-color: var(--color-surface);
+}
+/* Things that really are paper (a barcode label, a receipt preview) stay
+   white, with the light-mode ink inside them so their text stays dark. */
+[data-theme="dark"] .keep-white {
+  --color-ink-50: #f6f6f6;
+  --color-ink-100: #e9e9e9;
+  --color-ink-200: #d6d6d6;
+  --color-ink-300: #b4b4b4;
+  --color-ink-400: #888888;
+  --color-ink-500: #6a6a6a;
+  --color-ink-600: #4a4a4a;
+  --color-ink-700: #333333;
+  --color-ink-800: #1f1f1f;
+  --color-ink-900: #141414;
+  --color-ink-950: #0a0a0a;
+  color: #141414;
+}
+
+/* Fills that carry white text and were written as "darkest ink": on a dark
+   page that ink is near-white, so they flip to a light fill with dark text. */
+[data-theme="dark"] :is(.chip-active-all, .btn-dark) {
+  background-color: #eef0f4;
+  border-color: #eef0f4;
+  color: #0e1014;
+}
+[data-theme="dark"] .btn-dark:hover:not(:disabled) {
+  background-color: #ffffff;
+}
+[data-theme="dark"] .chip-active-all .chip-count {
+  background-color: rgb(14 16 20 / 0.12);
+  color: #0e1014;
 }
 
 /* Text set in a strong brand colour: lift it so it reads on a dark page. */

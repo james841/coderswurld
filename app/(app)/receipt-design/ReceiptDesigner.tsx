@@ -473,7 +473,7 @@ function StyleTile({ style, active, onPick }: { style: ReceiptStyle; active: boo
         active ? "border-navy-600 bg-navy-50 ring-2 ring-navy-600/20" : "border-hairline hover:border-navy-200"
       }`}
     >
-      <div className="mx-auto mb-3 w-24 rounded-md bg-white p-2 shadow-sm ring-1 ring-hairline">
+      <div className="mx-auto mb-3 w-24 rounded-md bg-white keep-white p-2 shadow-sm ring-1 ring-hairline">
         <div className={`mx-auto mb-1.5 h-1.5 rounded-full bg-ink-900 ${style === "BOLD" ? "h-2.5 w-16" : "w-12"}`} />
         <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-ink-300" />
         <div className={`mb-1.5 ${style === "CLASSIC" ? "border-t border-dashed" : style === "BOLD" ? "border-t-2" : "border-t"} border-ink-900`} />

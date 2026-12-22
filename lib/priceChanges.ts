@@ -16,6 +16,13 @@ export type PriceKind = (typeof PRICE_KINDS)[number];
 export const NEW_PRICE_DAYS = 7;
 export const NEW_PRICE_MS = NEW_PRICE_DAYS * 24 * 60 * 60 * 1000;
 
+/**
+ * How long a change waits on the dashboard for someone to tick it off
+ * ("shelf labels done"). After this it leaves by itself.
+ */
+export const PENDING_PRICE_DAYS = 30;
+export const PENDING_PRICE_MS = PENDING_PRICE_DAYS * 24 * 60 * 60 * 1000;
+
 export const PRICE_KIND_LABEL: Record<string, string> = {
   UNIT: "Selling price",
   WHOLESALE: "Wholesale price",

@@ -595,7 +595,7 @@ function StaffSheet({
                     }`}
                     aria-hidden
                   >
-                    {selected ? <span className="size-1.5 rounded-full bg-white" /> : null}
+                    {selected ? <span className="size-1.5 rounded-full bg-white keep-white" /> : null}
                   </span>
                   <span className="min-w-0">
                     <span className="block text-sm font-bold text-ink-950">{ROLE_LABELS[option]}</span>

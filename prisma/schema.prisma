@@ -725,8 +725,13 @@ model PriceChange {
   source         String   @default("EDIT")
   userName       String?
   createdAt      DateTime @default(now())
+  /// When someone ticked it off on the dashboard ("shelf labels done").
+  /// Null means it still shows on the dashboard.
+  confirmedAt     DateTime?
+  confirmedByName String?
 
   @@index([organizationId, createdAt])
+  @@index([organizationId, confirmedAt])
   @@index([productId])
 }
 

@@ -164,7 +164,7 @@ export function BarcodeLabel({
   sku?: string;
 }) {
   return (
-    <div className="flex w-[38mm] flex-col items-center justify-between overflow-hidden border border-ink-200 bg-white px-1 py-1 text-center">
+    <div className="flex w-[38mm] flex-col items-center justify-between overflow-hidden border border-ink-200 bg-white keep-white px-1 py-1 text-center">
       <p className="w-full truncate text-[7pt] font-semibold leading-tight text-black">{name}</p>
       {price ? <p className="text-[11pt] font-bold leading-none text-black">{price}</p> : null}
       <Barcode value={code} moduleWidth={1} height={28} fontSize={6} />
