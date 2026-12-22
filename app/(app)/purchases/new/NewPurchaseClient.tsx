@@ -78,7 +78,17 @@ interface LineDraft {
   showBatch: boolean;
 }
 
+/** What the form sends: the same body the server's POST /api/purchases takes. */
+export type PurchasePayload = Record<string, unknown> & { lines: { productId: string; quantity: number }[] };
+
+/** The server's answer, or the till's (see app/pos/Till.tsx). */
+export type PurchaseSaveResult = { ok: true } | { ok: false; error?: string; fields?: Record<string, string> };
+
 export function NewPurchaseClient({
+  local,
+  onSave,
+  onCancel,
+  banner,
   suppliers,
   branches,
   products,
@@ -97,6 +107,20 @@ export function NewPurchaseClient({
   multiBranch: boolean;
   canPay: boolean;
   timezone: string;
+  /**
+   * On the till: find products in its own saved list instead of asking the
+   * server, so the form works with no internet. Missing in the back office.
+   */
+  local?: {
+    search: (q: string) => PickProduct[];
+    byBarcode: (code: string) => PickProduct | null;
+  };
+  /** On the till: it saves (now, or later when the internet is back). */
+  onSave?: (payload: PurchasePayload) => Promise<PurchaseSaveResult>;
+  /** On the till: close the form instead of going back to Purchases. */
+  onCancel?: () => void;
+  /** Shown above the form (the till's "no internet" note). */
+  banner?: React.ReactNode;
 }) {
   const router = useRouter();
 
@@ -230,7 +254,7 @@ export function NewPurchaseClient({
   }, []);
 
   useBarcodeScanner(async (code) => {
-    const found = await findByBarcode(code);
+    const found = local ? local.byBarcode(code) : await findByBarcode(code);
     if (found) {
       addProduct(found);
       flash(`Added ${found.name}`);
@@ -241,7 +265,8 @@ export function NewPurchaseClient({
   });
 
   // ── Search box ──────────────────────────────────────────────────────────────
-  const { results } = useProductSearch(query);
+  const { results: serverResults } = useProductSearch(local ? "" : query);
+  const results = useMemo(() => (local ? local.search(query) : serverResults), [local, query, serverResults]);
 
   function setField<K extends string>(key: K, patch: () => void) {
     patch();
@@ -306,6 +331,15 @@ export function NewPurchaseClient({
     };
 
     setSaving(true);
+    if (onSave) {
+      const result = await onSave(payload as PurchasePayload);
+      if (!result.ok) {
+        if (result.fields) setFieldErrors(result.fields);
+        setProblem(result.error ?? "Couldn't record this delivery. Please try again.");
+        setSaving(false);
+      }
+      return;
+    }
     try {
       const res = await fetch("/api/purchases", {
         method: "POST",
@@ -341,6 +375,7 @@ export function NewPurchaseClient({
       }}
       className="pb-24"
     >
+      {banner}
       {problem && (
         <div className="card mb-4 border-bad-200 bg-bad-50 px-4 py-3 text-sm text-bad-700">
           {problem}
@@ -582,9 +617,15 @@ export function NewPurchaseClient({
             </p>
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <Link href="/purchases" className="btn btn-ghost">
-              Cancel
-            </Link>
+            {onCancel ? (
+              <button type="button" onClick={onCancel} className="btn btn-ghost">
+                Cancel
+              </button>
+            ) : (
+              <Link href="/purchases" className="btn btn-ghost">
+                Cancel
+              </Link>
+            )}
             <button
               type="submit"
               className="btn btn-primary"

@@ -5,6 +5,8 @@ import { requireTenant } from "@/lib/auth";
 import { countUnreadNotifications } from "@/lib/notifications";
 import { prisma } from "@/lib/db";
 import { AppShell } from "./AppShell";
+import { Suspense } from "react";
+import { PageTrail } from "@/components/ui/BackLink";
 
 /**
  * The admin shell's layout — the auth gate for every page in the business
@@ -73,6 +75,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       }
       initialTheme={theme}
     >
+      {/* Remembers each page with its filters, so Back links return to the same view. */}
+      <Suspense fallback={null}>
+        <PageTrail />
+      </Suspense>
       {children}
     </AppShell>
   );

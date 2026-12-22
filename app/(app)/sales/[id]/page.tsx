@@ -1,8 +1,8 @@
 import { notFound } from "next/navigation";
+import { BackLink } from "@/components/ui/BackLink";
 import { sellUnitLabel } from "@/lib/pos";
 import { parseReceiptDesign, toReceiptWidth } from "@/lib/receiptDesign";
-import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+
 
 import { requireTenant } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -173,13 +173,13 @@ export default async function SaleDetailPage({
 
   return (
     <>
-      <Link
-        href="/sales"
-        className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-ink-500 transition-colors hover:text-ink-900"
+      {/* Back to the exact list this sale was opened from, period and filters kept. */}
+      <BackLink
+        from={["/sales", "/sales/cashier/*", "/sales/returns", "/dashboard", "/reports", "/customers"]}
+        fallback="/sales"
       >
-        <ArrowLeft className="size-4" />
-        Back to sales
-      </Link>
+        Back
+      </BackLink>
 
       <SaleDetailClient
         detail={detail}

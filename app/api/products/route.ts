@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { AppError, handle } from "@/lib/api";
 import { prisma } from "@/lib/db";
 import { requireTenantApi } from "@/lib/auth";
+import { sellerFromPass } from "@/lib/offlinePass";
 import { requirePermission } from "@/lib/permissions";
 import { PERMISSIONS } from "@/lib/constants";
 import { bumpCatalogVersion } from "@/lib/catalog";
@@ -60,7 +61,12 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   return handle(async () => {
     const session = await requireTenantApi();
-    requirePermission(session.user, PERMISSIONS.PRODUCTS_CREATE);
+    // Read the body first: a product added on a till with no internet carries
+    // the offline pass of whoever added it, and it goes in their name.
+    const raw = await readBody(request);
+    const pass = (raw as { offlinePass?: unknown })?.offlinePass;
+    const actor = (typeof pass === "string" ? await sellerFromPass(pass, session.org.id) : null) ?? session.user;
+    requirePermission(actor, PERMISSIONS.PRODUCTS_CREATE);
 
     if (!session.branch) {
       throw new AppError(
@@ -68,8 +74,6 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-
-    const raw = await readBody(request);
 
     // A product added on a till with no internet carries the id the till gave
     // it, so sales made with it offline still point at it. Sending it twice
@@ -120,7 +124,7 @@ export async function POST(request: Request) {
           organizationId: session.org.id,
           categoryId: await validCategoryId(tx, session.org.id, parsed.categoryId),
           // Someone limited to one department can only add to that department.
-          department: session.user.department ?? parsed.department ?? "SUPERMARKET",
+          department: actor.department ?? parsed.department ?? "SUPERMARKET",
           supplierId: await validSupplierId(tx, session.org.id, parsed.supplierId),
           name: parsed.name,
           sku,
@@ -145,7 +149,7 @@ export async function POST(request: Request) {
           imageUrl: parsed.imageUrl,
           imageThumb: parsed.imageThumb,
           version,
-          createdById: session.user.id,
+          createdById: actor.id,
         },
         select: { id: true, name: true, sku: true, version: true },
       });
@@ -162,7 +166,7 @@ export async function POST(request: Request) {
             unitCostKobo: parsed.costPrice,
             referenceType: "MANUAL",
             reason: "Opening stock entered with the product",
-            userId: session.user.id,
+            userId: actor.id,
             batch: parsed.trackExpiry && parsed.expiryDate ? { expiryDate: parsed.expiryDate, source: "OPENING" } : null,
           },
           { allowNegative: false },

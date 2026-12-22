@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { ArrowDownRight, ArrowLeft, ArrowUpRight, ClipboardList, Search } from "lucide-react";
+import { BackLink } from "@/components/ui/BackLink";
+import { ArrowDownRight, ArrowUpRight, ClipboardList, Search } from "lucide-react";
 
 import { prisma } from "@/lib/db";
 import { requireTenant } from "@/lib/auth";
@@ -156,9 +157,9 @@ export default async function StockChangesPage({
 
   return (
     <>
-      <Link href="/stock" className="mb-2 inline-flex items-center gap-1 text-sm font-semibold text-ink-500 hover:text-ink-900">
-        <ArrowLeft className="size-4" /> Stock
-      </Link>
+      <BackLink from={["/stock"]} fallback="/stock" className="mb-2 inline-flex items-center gap-1 text-sm font-semibold text-ink-500 hover:text-ink-900">
+        Stock
+      </BackLink>
       <PageHeader
         title="Stock changes"
         subtitle="Every recount, adjustment and write-off: who did it, the date and the exact time."

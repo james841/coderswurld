@@ -328,8 +328,8 @@ export function OfflineView() {
                       ? `Showing ${SHOW} of ${fmtQty.format(view.total)}. Search to narrow it down.`
                       : `${fmtQty.format(view.total)} product${view.total === 1 ? "" : "s"}.`}{" "}
                   Stock as of the last save, less sales made on this computer since; sales on other computers are not
-                  included until the internet is back. To add a new product without internet, open the till and tap
-                  New product.
+                  included until the internet is back. To add a new product or receive goods from a supplier without
+                  internet, open the till and use its Menu.
                 </p>
               </section>
             ) : (

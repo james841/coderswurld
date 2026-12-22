@@ -1,8 +1,9 @@
 import Link from "next/link";
+import { BackLink } from "@/components/ui/BackLink";
 import { parsePeriod, periodLabel } from "@/lib/period";
 import { PeriodPicker } from "@/components/ui/PeriodPicker";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Package, Receipt as ReceiptIcon } from "lucide-react";
+import { Package, Receipt as ReceiptIcon } from "lucide-react";
 
 import { requireTenant } from "@/lib/auth";
 import { PAYMENT_METHOD_LABELS, PERMISSIONS, type PaymentMethod } from "@/lib/constants";
@@ -149,13 +150,13 @@ export default async function CashierSalesPage({
 
   return (
     <>
-      <Link
-        href="/dashboard"
+      <BackLink
+        from={["/dashboard", "/reports", "/sales"]}
+        fallback="/dashboard"
         className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-ink-600 hover:text-ink-950"
       >
-        <ArrowLeft className="size-4" />
-        Dashboard
-      </Link>
+        Back
+      </BackLink>
 
       <PageHeader
         title={cashier.name}

@@ -87,6 +87,52 @@ export async function markNewProductStuck(db: PosDexie, id: string, reason: stri
   await db.newProducts.update(id, { stuck: reason });
 }
 
+/**
+ * Goods received from a supplier, recorded on this till with no internet.
+ * The stock goes up on this computer at once; the delivery is sent (after any
+ * new products, before any sales) when the internet is back, in the name of
+ * whoever recorded it.
+ */
+export interface PendingPurchase {
+  /** The id the till gave it. The server keeps the same id. */
+  id: string;
+  /** Exactly what POST /api/purchases takes. */
+  payload: Record<string, unknown>;
+  /** Pieces it adds, per product. */
+  units: Record<string, number>;
+  /** For the till's notes: supplier, how many lines, total. */
+  summary: { supplier: string; lines: number; totalKobo: number };
+  createdAt: number;
+  /** Refused by the server. Kept and shown, never dropped. */
+  stuck?: string;
+}
+
+export async function addPendingPurchase(db: PosDexie, row: PendingPurchase): Promise<void> {
+  await db.transaction("rw", db.purchases, db.stock, async () => {
+    await db.purchases.put(row);
+    for (const [productId, n] of Object.entries(row.units)) {
+      const cur = (await db.stock.get(productId))?.quantity ?? 0;
+      await db.stock.put({ productId, quantity: Math.round((cur + n) * 1000) / 1000 });
+    }
+  });
+}
+
+export async function listPendingPurchases(db: PosDexie): Promise<PendingPurchase[]> {
+  return (await db.purchases.orderBy("createdAt").toArray()).filter((p) => !p.stuck);
+}
+
+export async function stuckPurchases(db: PosDexie): Promise<PendingPurchase[]> {
+  return (await db.purchases.toArray()).filter((p) => Boolean(p.stuck));
+}
+
+export async function dropPendingPurchase(db: PosDexie, id: string): Promise<void> {
+  await db.purchases.delete(id);
+}
+
+export async function markPurchaseStuck(db: PosDexie, id: string, reason: string): Promise<void> {
+  await db.purchases.update(id, { stuck: reason });
+}
+
 export interface QueuedSale {
   localId: string;
   body: string;
@@ -147,6 +193,7 @@ export class PosDexie extends Dexie {
   meta!: Table<StoredMeta, string>;
   queue!: Table<QueuedSale, string>;
   newProducts!: Table<NewProductRow, string>;
+  purchases!: Table<PendingPurchase, string>;
   recent!: Table<RecentSale, string>;
 
   constructor(name: string) {
@@ -176,6 +223,16 @@ export class PosDexie extends Dexie {
       queue: "localId, createdAt",
       recent: "localId, soldAt",
       newProducts: "id, createdAt",
+    });
+    // v4: deliveries recorded on this till with no internet, waiting to be sent.
+    this.version(4).stores({
+      products: "id, barcode, sku, name, categoryId",
+      stock: "productId",
+      meta: "key",
+      queue: "localId, createdAt",
+      recent: "localId, soldAt",
+      newProducts: "id, createdAt",
+      purchases: "id, createdAt",
     });
   }
 }
@@ -509,7 +566,8 @@ export async function enqueueSale(
 
 /**
  * Pieces still owed by sales made on this computer that the server hasn't
- * recorded yet (waiting or stuck), per product. Stuck sales count too: the
+ * recorded yet (waiting or stuck), per product, less deliveries received here
+ * that it hasn't recorded yet. Stuck sales count too: the
  * goods left the shelf even if the server hasn't accepted the sale.
  */
 export async function pendingUnits(db: PosDexie): Promise<Map<string, number>> {
@@ -517,6 +575,12 @@ export async function pendingUnits(db: PosDexie): Promise<Map<string, number>> {
   for (const q of await db.queue.toArray()) {
     for (const [p, n] of Object.entries(q.units ?? {})) {
       if (Number.isFinite(n)) out.set(p, Math.round(((out.get(p) ?? 0) + n) * 1000) / 1000);
+    }
+  }
+  // Deliveries recorded here but not yet sent add stock: they count the other way.
+  for (const d of await db.purchases.toArray()) {
+    for (const [p, n] of Object.entries(d.units ?? {})) {
+      if (Number.isFinite(n)) out.set(p, Math.round(((out.get(p) ?? 0) - n) * 1000) / 1000);
     }
   }
   return out;

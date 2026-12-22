@@ -32,6 +32,9 @@ import {
   LogOut,
   Lock,
   PackagePlus,
+  Menu,
+  ChevronDown,
+  Truck,
   Minus,
   Moon,
   Sun,
@@ -69,6 +72,12 @@ import {
   applyServerStock,
   addOfflineProduct,
   dropNewProduct,
+  addPendingPurchase,
+  dropPendingPurchase,
+  listPendingPurchases,
+  markPurchaseStuck,
+  stuckPurchases,
+  type PendingPurchase,
   listNewProducts,
   markNewProductStuck,
   newProductId,
@@ -119,6 +128,12 @@ function summarise(localId: string, r: ReceiptData, offline: boolean, cashierId:
 class SignInNeeded extends Error {}
 import PayDialog, { type PayPayload } from "./PayDialog";
 import NewProductSheet, { type NewProductInput } from "./NewProductSheet";
+import {
+  NewPurchaseClient,
+  type PickProduct,
+  type PurchasePayload,
+  type PurchaseSaveResult,
+} from "../(app)/purchases/new/NewPurchaseClient";
 import Receipt, { type ReceiptData } from "./Receipt";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -149,8 +164,14 @@ export interface PosBootstrap {
     createProduct?: boolean;
     /** See and enter cost prices. */
     seeCost?: boolean;
+    /** Record goods received from a supplier, with or without internet. */
+    receiveGoods?: boolean;
+    /** Pay the supplier while receiving. */
+    payPurchase?: boolean;
   };
   categories: { id: string; name: string; color: string | null }[];
+  /** Suppliers, for recording deliveries on the till. Missing on tills saved before this. */
+  suppliers?: { id: string; name: string }[];
   /** This person's offline pass, renewed on each online open (see lib/offlinePass.ts). */
   offline?: OfflineProfile | null;
   settings: {
@@ -521,6 +542,27 @@ function TillInner({
   // Adding a product from the till (admins, managers, storekeepers).
   const [newProductOpen, setNewProductOpen] = useState(false);
   const [stuckProducts, setStuckProducts] = useState<NewProductRow[]>([]);
+  // Recording a supplier delivery on the till (storekeepers, managers, admins).
+  const [receiveOpen, setReceiveOpen] = useState(false);
+  const [stuckDeliveries, setStuckDeliveries] = useState<PendingPurchase[]>([]);
+  // The header's grouped menu.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const away = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [menuOpen]);
 
   const flashMessage = useCallback((msg: string) => {
     setFlash(msg);
@@ -543,11 +585,21 @@ function TillInner({
       const id = newProductId();
       // Prices go as typed naira text, the same as the Products form: the
       // server reads a bare number as kobo, which would make ₦900 into ₦9.
+      const naira = (n: number) => String(n);
+      const kobo = (n: number) => Math.round(n * 100);
       const body = {
         ...input,
-        sellingPrice: String(input.sellingPrice),
-        costPrice: String(input.costPrice),
+        sellingPrice: naira(input.sellingPrice),
+        costPrice: naira(input.costPrice),
+        wholesalePrice: naira(input.wholesalePrice),
+        packPrice: naira(input.packPrice),
+        rollPrice: naira(input.rollPrice),
+        cartonPrice: naira(input.cartonPrice),
+        extraUnits: input.extraUnits.map((u) => ({ ...u, price: naira(u.price) })),
+        expiryDate: input.trackExpiry ? input.expiryDate : null,
         barcode: input.barcode || undefined,
+        // Puts the product, and its opening stock, in the name of whoever added it.
+        ...(bootstrap.offline?.pass ? { offlinePass: bootstrap.offline.pass } : {}),
       };
       const category = bootstrap.categories.find((c) => c.id === input.categoryId) ?? null;
       const product: StoredProduct = {
@@ -558,20 +610,20 @@ function TillInner({
         unit: input.unit,
         categoryId: category?.id ?? null,
         categoryName: category?.name ?? null,
-        sellingPriceKobo: Math.round(input.sellingPrice * 100),
-        wholesalePriceKobo: 0,
-        wholesaleMinQty: 12,
-        packQty: 0,
-        packPriceKobo: 0,
-        rollQty: 0,
-        rollPriceKobo: 0,
-        cartonQty: 0,
-        cartonPriceKobo: 0,
-        extraUnits: [],
+        sellingPriceKobo: kobo(input.sellingPrice),
+        wholesalePriceKobo: kobo(input.wholesalePrice),
+        wholesaleMinQty: input.wholesaleMinQty,
+        packQty: input.packQty,
+        packPriceKobo: kobo(input.packPrice),
+        rollQty: input.rollQty,
+        rollPriceKobo: kobo(input.rollPrice),
+        cartonQty: input.cartonQty,
+        cartonPriceKobo: kobo(input.cartonPrice),
+        extraUnits: input.extraUnits.map((u) => ({ id: u.id, name: u.name, qty: u.qty, priceKobo: kobo(u.price) })),
         priceChangedAt: null,
         imageThumb: null,
-        trackExpiry: false,
-        expiryDate: null,
+        trackExpiry: input.trackExpiry,
+        expiryDate: input.trackExpiry && input.expiryDate ? input.expiryDate : null,
         isActive: true,
         version: 0,
         department: input.department ?? cashier.department ?? "SUPERMARKET",
@@ -622,7 +674,126 @@ function TillInner({
       focusScan();
       return null;
     },
-    [bootstrap.categories, cashier.department, flashMessage, focusScan],
+    [bootstrap.categories, bootstrap.offline, cashier.department, flashMessage, focusScan],
+  );
+
+  // ── Receiving goods on the till ─────────────────────────────────────────────
+  // The same form as Purchases in the back office, finding products in the
+  // till's own list so it works with no internet.
+  const localPicker = useMemo(() => {
+    const toPick = (p: StoredProduct): PickProduct => ({
+      id: p.id,
+      name: p.name,
+      sku: p.sku,
+      barcode: p.barcode,
+      unit: p.unit,
+      // The till doesn't keep cost prices (cashiers share this computer).
+      costPriceKobo: 0,
+      packQty: p.packQty ?? 0,
+      rollQty: p.rollQty ?? 0,
+      cartonQty: p.cartonQty ?? 0,
+      extraUnits: p.extraUnits ?? [],
+      trackExpiry: p.trackExpiry,
+    });
+    return {
+      search: (q: string) => {
+        const t = q.trim().toLowerCase();
+        if (t.length < 2) return [];
+        return products
+          .filter(
+            (p) =>
+              p.isActive !== false &&
+              (p.name.toLowerCase().includes(t) || p.sku.toLowerCase().includes(t) || (p.barcode ?? "").toLowerCase() === t),
+          )
+          .slice(0, 12)
+          .map(toPick);
+      },
+      byBarcode: (code: string) => {
+        const c = code.trim();
+        const p = products.find((x) => x.barcode === c && x.isActive !== false);
+        return p ? toPick(p) : null;
+      },
+    };
+  }, [products]);
+
+  /**
+   * Save a delivery from the Receive goods form. With internet it goes
+   * straight to the server; without, it is kept on this computer and sent when
+   * the internet is back. Either way the stock goes up on this till at once,
+   * and the delivery is put in the name of whoever is on the till.
+   */
+  const saveDelivery = useCallback(
+    async (payload: PurchasePayload): Promise<PurchaseSaveResult> => {
+      const db = dbRef.current;
+      if (!db) return { ok: false, error: "The till is still loading. Try again in a moment." };
+      const id = newProductId();
+      const body = {
+        ...payload,
+        branchId: branch.id,
+        clientId: id,
+        ...(bootstrap.offline?.pass ? { offlinePass: bootstrap.offline.pass } : {}),
+      };
+      const units: Record<string, number> = {};
+      for (const l of payload.lines) units[l.productId] = round3((units[l.productId] ?? 0) + Number(l.quantity));
+      const raiseOnTill = () =>
+        setStock((prev) => {
+          const next = new Map(prev);
+          for (const [p, n] of Object.entries(units)) next.set(p, round3((next.get(p) ?? 0) + n));
+          return next;
+        });
+
+      const online = typeof navigator === "undefined" || navigator.onLine;
+      if (online && !netRecentlyFailed()) {
+        try {
+          const res = await fetchWithTimeout(
+            "/api/purchases",
+            { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+            12000,
+          );
+          const data = await res.json().catch(() => null);
+          if (res.ok) {
+            for (const [p, n] of Object.entries(units)) {
+              const cur = (await db.stock.get(p))?.quantity ?? 0;
+              await db.stock.put({ productId: p, quantity: round3(cur + n) });
+            }
+            raiseOnTill();
+            setReceiveOpen(false);
+            flashMessage(`Delivery recorded${data?.purchase?.reference ? ` (${data.purchase.reference})` : ""}`);
+            focusScan();
+            return { ok: true };
+          }
+          if (res.status !== 401 && res.status < 500) {
+            return { ok: false, error: data?.error, fields: data?.fields };
+          }
+          // Signed out or a server problem: keep it here and send it later.
+        } catch {
+          // No internet after all: keep it on this computer.
+        }
+      }
+
+      const lines = payload.lines as unknown as { lineTotalKobo?: number }[];
+      const totalKobo =
+        lines.reduce((t, l) => t + (Number(l.lineTotalKobo) || 0), 0) +
+        (Number(payload.transportKobo) || 0) +
+        (Number(payload.otherCostKobo) || 0);
+      await addPendingPurchase(db, {
+        id,
+        payload: body,
+        units,
+        summary: {
+          supplier: (bootstrap.suppliers ?? []).find((x) => x.id === payload.supplierId)?.name ?? "Supplier",
+          lines: payload.lines.length,
+          totalKobo,
+        },
+        createdAt: Date.now(),
+      });
+      raiseOnTill();
+      setReceiveOpen(false);
+      flashMessage("Delivery recorded on this computer. It will be sent when the internet is back.");
+      focusScan();
+      return { ok: true };
+    },
+    [branch.id, bootstrap.offline, bootstrap.suppliers, flashMessage, focusScan],
   );
 
   const loadRecent = useCallback(
@@ -800,6 +971,28 @@ function TillInner({
       }
       setStuckProducts(await stuckNewProducts(db));
 
+      // Then deliveries: after new products (a delivery may include one) and
+      // before sales (a sale may need the stock it brought).
+      for (const row of await listPendingPurchases(db)) {
+        const res = await fetchWithTimeout(
+          "/api/purchases",
+          { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(row.payload) },
+          15000,
+        );
+        if (res.ok) {
+          await dropPendingPurchase(db, row.id);
+        } else if (res.status === 401) {
+          throw new SignInNeeded();
+        } else if (res.status >= 400 && res.status < 500) {
+          const data = await res.json().catch(() => null);
+          const fields = data && typeof data.fields === "object" && data.fields ? Object.values(data.fields as Record<string, string>) : [];
+          await markPurchaseStuck(db, row.id, String(fields[0] ?? data?.error ?? `Refused (${res.status}).`));
+        } else {
+          throw new Error(`Couldn't send a delivery (${res.status}).`);
+        }
+      }
+      setStuckDeliveries(await stuckPurchases(db));
+
       const queued = await listQueued(db);
       for (const item of queued) {
         try {
@@ -917,13 +1110,13 @@ function TillInner({
   // actually typing in, nor from an open dialog.
   useEffect(() => {
     const id = window.setInterval(() => {
-      if (payOpen || receipt || cartOpen || mySalesOpen) return;
+      if (payOpen || receipt || cartOpen || mySalesOpen || newProductOpen || receiveOpen || menuOpen) return;
       const active = document.activeElement;
       if (active && active !== document.body) return;
       scanRef.current?.focus();
     }, 600);
     return () => window.clearInterval(id);
-  }, [payOpen, receipt, cartOpen, mySalesOpen]);
+  }, [payOpen, receipt, cartOpen, mySalesOpen, newProductOpen, receiveOpen, menuOpen]);
 
   // ── Keyboard: Esc closes, F2 next customer, F8 charge ──────────────────────
   // Function keys because a scanner never sends them, so a scan can't trigger
@@ -934,6 +1127,8 @@ function TillInner({
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The New product and Receive goods screens have their own keys.
+      if (newProductOpen || receiveOpen) return;
       if (e.key === "Escape") {
         if (receipt) setReceipt(null);
         else if (mySalesOpen) setMySalesOpen(false);
@@ -962,7 +1157,7 @@ function TillInner({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [receipt, payOpen, cartOpen, mySalesOpen]);
+  }, [receipt, payOpen, cartOpen, mySalesOpen, newProductOpen, receiveOpen]);
 
   // ── Lookup indexes for the scanner ──────────────────────────────────────────
   const byBarcode = useMemo(() => {
@@ -1620,6 +1815,13 @@ function TillInner({
           </div>
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <SyncPill
+              online={online}
+              syncing={syncing}
+              error={syncError}
+              queued={queuedCount}
+            />
+            <Clock timezone={org.timezone} />
             <button
               type="button"
               onClick={() => setMySalesOpen(true)}
@@ -1630,60 +1832,91 @@ function TillInner({
               <span className="hidden sm:inline">My sales</span>
               <kbd className="hidden rounded bg-white/15 px-1 text-[10px] font-bold lg:inline">F4</kbd>
             </button>
-            <button
-              type="button"
-              onClick={() => void reloadTill()}
-              disabled={reloading}
-              className="flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-70"
-              title="Get new products, prices and changes from the back office now"
-            >
-              <RefreshCw className={`h-4 w-4 ${reloading ? "animate-spin" : ""}`} aria-hidden />
-              <span className="hidden sm:inline">{reloading ? "Reloading…" : "Reload"}</span>
-            </button>
-            <SyncPill
-              online={online}
-              syncing={syncing}
-              error={syncError}
-              queued={queuedCount}
-            />
-            <Clock timezone={org.timezone} />
-            <InstallAppButton tone="dark" />
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="hidden h-9 w-9 items-center sm:flex justify-center rounded-lg bg-white/10 text-white transition hover:bg-white/20"
-              aria-label={
-                theme === "dark"
-                  ? "Switch to light mode"
-                  : "Switch to dark mode"
-              }
-              title={theme === "dark" ? "Light mode" : "Dark mode"}
-            >
-              {theme === "dark" ? (
-                <Sun className="h-4 w-4" aria-hidden />
-              ) : (
-                <Moon className="h-4 w-4" aria-hidden />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => router.push("/dashboard")}
-              className="flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20"
-            >
-              <LogOut className="h-4 w-4" aria-hidden />
-              <span className="hidden sm:inline">Exit till</span>
-            </button>
-            {permissions.createProduct ? (
+
+            {/* Everything used now and then sits in one menu, grouped. */}
+            <div className="relative" ref={menuRef}>
               <button
                 type="button"
-                onClick={() => setNewProductOpen(true)}
-                title="Add a new product. Works without internet."
-                className="flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20"
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                className={`flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-white transition ${
+                  menuOpen ? "bg-white/25" : "bg-white/10 hover:bg-white/20"
+                }`}
               >
-                <PackagePlus className="h-4 w-4" aria-hidden />
-                <span className="hidden sm:inline">New product</span>
+                <Menu className="h-4 w-4" aria-hidden />
+                <span className="hidden sm:inline">Menu</span>
+                <ChevronDown className={`hidden h-3.5 w-3.5 transition sm:block ${menuOpen ? "rotate-180" : ""}`} aria-hidden />
               </button>
-            ) : null}
+              {menuOpen ? (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-11 z-40 w-72 overflow-hidden rounded-2xl bg-surface py-1.5 text-ink-900 shadow-[0_24px_48px_-12px_rgb(0_0_0/0.45)] ring-1 ring-hairline"
+                >
+                  {permissions.createProduct || permissions.receiveGoods ? (
+                    <MenuGroup label="Stock">
+                      {permissions.createProduct ? (
+                        <MenuItem
+                          icon={<PackagePlus className="h-4 w-4" />}
+                          label="New product"
+                          hint="Works without internet"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            setNewProductOpen(true);
+                          }}
+                        />
+                      ) : null}
+                      {permissions.receiveGoods ? (
+                        <MenuItem
+                          icon={<Truck className="h-4 w-4" />}
+                          label="Receive goods"
+                          hint="Record a supplier delivery. Works without internet"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            setReceiveOpen(true);
+                          }}
+                        />
+                      ) : null}
+                    </MenuGroup>
+                  ) : null}
+                  <MenuGroup label="This till">
+                    <MenuItem
+                      icon={<RefreshCw className={`h-4 w-4 ${reloading ? "animate-spin" : ""}`} />}
+                      label={reloading ? "Reloading…" : "Reload products and prices"}
+                      hint="Get the latest from the back office now"
+                      disabled={reloading}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void reloadTill();
+                      }}
+                    />
+                    <MenuItem
+                      icon={theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                      label={theme === "dark" ? "Light mode" : "Dark mode"}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        toggleTheme();
+                      }}
+                    />
+                    <div className="px-3 py-1">
+                      <InstallAppButton tone="light" />
+                    </div>
+                  </MenuGroup>
+                  <MenuGroup label="Leave" last>
+                    <MenuItem
+                      icon={<LogOut className="h-4 w-4" />}
+                      label="Exit to back office"
+                      hint="Needs internet"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        router.push("/dashboard");
+                      }}
+                    />
+                  </MenuGroup>
+                </div>
+              ) : null}
+            </div>
+
             <button
               type="button"
               onClick={onSignOut}
@@ -2074,6 +2307,84 @@ function TillInner({
             }}
             onSave={saveNewProduct}
           />
+        )}
+
+        {receiveOpen && (
+          <div className="fixed inset-0 z-50 overflow-y-auto bg-canvas" role="dialog" aria-modal="true" aria-labelledby="receive-title">
+            <div className="texture-waves sticky top-0 z-30 flex h-14 items-center gap-3 bg-navy-950 px-4 text-white">
+              <Truck className="h-5 w-5" aria-hidden />
+              <h2 id="receive-title" className="text-base font-extrabold">Receive goods</h2>
+              <span className="hidden text-xs text-white/60 sm:inline">
+                {branch.name} · recorded by {cashier.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setReceiveOpen(false);
+                  focusScan();
+                }}
+                className="ml-auto rounded-lg bg-white/10 p-2 hover:bg-white/20"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mx-auto max-w-4xl px-3 py-4 sm:px-6">
+              {(bootstrap.suppliers ?? []).length === 0 ? (
+                <div className="card card-pad text-sm text-ink-700">
+                  <p className="font-bold text-ink-950">No suppliers yet</p>
+                  <p className="mt-1">
+                    Add your suppliers on the Suppliers page first (that needs internet once). Then you can record their
+                    deliveries here, with or without internet.
+                  </p>
+                </div>
+              ) : (
+                <NewPurchaseClient
+                  local={localPicker}
+                  onSave={saveDelivery}
+                  onCancel={() => {
+                    setReceiveOpen(false);
+                    focusScan();
+                  }}
+                  banner={
+                    !online ? (
+                      <div className="card mb-4 flex items-start gap-2 border-navy-100 bg-navy-50 px-4 py-3 text-sm text-navy-800">
+                        <WifiOff className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                        <span>
+                          No internet. The delivery is saved on this computer, the stock goes up here at once, and it
+                          is sent to the system in your name when the internet is back.
+                        </span>
+                      </div>
+                    ) : null
+                  }
+                  suppliers={bootstrap.suppliers ?? []}
+                  branches={[{ id: branch.id, name: branch.name, code: "" }]}
+                  products={[]}
+                  defaultBranchId={branch.id}
+                  multiBranch={false}
+                  canPay={Boolean(permissions.payPurchase)}
+                  timezone={org.timezone}
+                />
+              )}
+            </div>
+          </div>
+        )}
+
+        {stuckDeliveries.length > 0 && (
+          <div className="fixed inset-x-0 top-20 z-30 flex justify-center px-3">
+            <div className="max-w-md rounded-2xl bg-white p-3 text-sm shadow-xl ring-2 ring-warn-500">
+              <p className="font-bold text-ink-950">
+                {stuckDeliveries.length === 1 ? "A delivery recorded offline" : `${stuckDeliveries.length} deliveries recorded offline`}{" "}
+                couldn&apos;t be saved
+              </p>
+              {stuckDeliveries.slice(0, 3).map((d) => (
+                <p key={d.id} className="mt-0.5 text-ink-700">
+                  <span className="font-semibold">{d.summary.supplier}:</span> {d.stuck}
+                </p>
+              ))}
+              <p className="mt-1 text-xs text-ink-500">It stays on this computer. Ask an admin to check it.</p>
+            </div>
+          </div>
         )}
 
         {stuckProducts.length > 0 && (
@@ -3446,5 +3757,47 @@ export default function Till({
       onSignOut={() => void signOut()}
       onSignInNeeded={() => void renew()}
     />
+  );
+}
+
+
+/** A labelled group in the till's header menu. */
+function MenuGroup({ label, last, children }: { label: string; last?: boolean; children: React.ReactNode }) {
+  return (
+    <div className={last ? "" : "border-b border-hairline pb-1.5 mb-1.5"}>
+      <p className="px-4 pb-1 pt-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-ink-400">{label}</p>
+      {children}
+    </div>
+  );
+}
+
+/** One action in the till's header menu. */
+function MenuItem({
+  icon,
+  label,
+  hint,
+  disabled,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      disabled={disabled}
+      className="flex w-full items-start gap-3 px-4 py-2 text-left transition hover:bg-navy-50 disabled:opacity-60"
+    >
+      <span className="mt-0.5 text-navy-700">{icon}</span>
+      <span className="min-w-0">
+        <span className="block text-sm font-semibold text-ink-900">{label}</span>
+        {hint ? <span className="block text-xs text-ink-500">{hint}</span> : null}
+      </span>
+    </button>
   );
 }

@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { ArrowLeft, CalendarDays, PackageOpen, Search, Undo2, Wallet } from "lucide-react";
+import { BackLink } from "@/components/ui/BackLink";
+import { CalendarDays, PackageOpen, Search, Undo2, Wallet } from "lucide-react";
 
 import { prisma } from "@/lib/db";
 import { requireTenant } from "@/lib/auth";
@@ -167,9 +168,9 @@ export default async function ReturnsPage({
 
   return (
     <>
-      <Link href="/sales" className="mb-2 inline-flex items-center gap-1 text-sm font-semibold text-ink-500 hover:text-ink-900">
-        <ArrowLeft className="size-4" /> Sales
-      </Link>
+      <BackLink from={["/sales"]} fallback="/sales" className="mb-2 inline-flex items-center gap-1 text-sm font-semibold text-ink-500 hover:text-ink-900">
+        Sales
+      </BackLink>
       <PageHeader
         title="Returns"
         subtitle="Find an item a cashier sold and put it back into stock. The money comes off that receipt and the day's sales."

@@ -1,6 +1,7 @@
 import Link from "next/link";
+import { BackLink } from "@/components/ui/BackLink";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Ban, FolderOpen, History, PencilLine, Plus } from "lucide-react";
+import { Ban, FolderOpen, History, PencilLine, Plus } from "lucide-react";
 
 import { prisma } from "@/lib/db";
 import { requireTenant } from "@/lib/auth";
@@ -163,13 +164,13 @@ export default async function PurchaseDetailPage({
 
   return (
     <>
-      <Link
-        href="/purchases"
+      <BackLink
+        from={["/purchases", "/purchases/reorder", "/suppliers", "/dashboard", "/reports"]}
+        fallback="/purchases"
         className="mb-2 inline-flex items-center gap-1.5 text-sm font-medium text-ink-500 hover:text-ink-800"
       >
-        <ArrowLeft className="size-4" />
-        Purchases
-      </Link>
+        Back
+      </BackLink>
       <PurchaseDetailClient
         purchase={detail}
         canPay={hasPermission(user, PERMISSIONS.PURCHASES_PAY)}

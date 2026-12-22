@@ -46,7 +46,7 @@ export default async function PosPage() {
     return <NoBranch orgName={session.org.name} />;
   }
 
-  const [settings, categories, orgContact] = await Promise.all([
+  const [settings, categories, orgContact, suppliers] = await Promise.all([
     prisma.orgSettings.findUnique({
       where: { organizationId: session.org.id },
       select: {
@@ -75,6 +75,14 @@ export default async function PosPage() {
     prisma.organization.findUnique({
       where: { id: session.org.id },
       select: { phone: true, address: true, city: true },
+    }),
+    // For recording deliveries on the till (works offline). Names only. Kept
+    // for every till, since whoever signs in offline may be a storekeeper.
+    prisma.supplier.findMany({
+      where: { organizationId: session.org.id, isActive: true },
+      select: { id: true, name: true },
+      orderBy: { name: "asc" },
+      take: 1000,
     }),
   ]);
 
@@ -107,8 +115,11 @@ export default async function PosPage() {
       returnSale: canReturnSale(session.user),
       createProduct: hasPermission(session.user, PERMISSIONS.PRODUCTS_CREATE),
       seeCost: hasPermission(session.user, PERMISSIONS.PRODUCTS_COST_VIEW),
+      receiveGoods: hasPermission(session.user, PERMISSIONS.PURCHASES_MANAGE),
+      payPurchase: hasPermission(session.user, PERMISSIONS.PURCHASES_PAY),
     },
     categories: categories.map((c) => ({ id: c.id, name: c.name, color: c.color })),
+    suppliers,
     // A fresh offline pass for whoever opened the till, so their offline
     // sign-in on this computer keeps renewing while they work online.
     offline: await offlineProfile(session.user.id).catch(() => null),

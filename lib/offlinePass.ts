@@ -98,6 +98,10 @@ export interface TillPermissions {
   createProduct: boolean;
   /** See and enter cost prices. */
   seeCost: boolean;
+  /** Record goods received from a supplier (works offline too). */
+  receiveGoods: boolean;
+  /** Pay a supplier while receiving. */
+  payPurchase: boolean;
 }
 
 export function tillPermissions(user: { role: string; permissions: ReturnType<typeof effectivePermissions> }): TillPermissions {
@@ -109,6 +113,8 @@ export function tillPermissions(user: { role: string; permissions: ReturnType<ty
     returnSale: canReturnSale(user),
     createProduct: hasPermission(user, PERMISSIONS.PRODUCTS_CREATE),
     seeCost: hasPermission(user, PERMISSIONS.PRODUCTS_COST_VIEW),
+    receiveGoods: hasPermission(user, PERMISSIONS.PURCHASES_MANAGE),
+    payPurchase: hasPermission(user, PERMISSIONS.PURCHASES_PAY),
   };
 }
 

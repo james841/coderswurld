@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { ArrowLeft, Package, Store } from "lucide-react";
+import { BackLink } from "@/components/ui/BackLink";
+import { Package, Store } from "lucide-react";
 
 import { prisma } from "@/lib/db";
 import { requireTenant } from "@/lib/auth";
@@ -85,13 +86,13 @@ export default async function NewPurchasePage({
   ]);
 
   const backLink = (
-    <Link
-      href="/purchases"
+    <BackLink
+      from={["/purchases", "/purchases/reorder", "/suppliers", "/dashboard"]}
+      fallback="/purchases"
       className="mb-2 inline-flex items-center gap-1.5 text-sm font-medium text-ink-500 hover:text-ink-800"
     >
-      <ArrowLeft className="size-4" />
-      Purchases
-    </Link>
+      Back
+    </BackLink>
   );
 
   // You can't book a delivery against nobody, so send them to add a supplier

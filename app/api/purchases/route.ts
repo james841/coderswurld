@@ -9,6 +9,7 @@ import { requirePermission } from "@/lib/permissions";
 import { PERMISSIONS } from "@/lib/constants";
 import { nextPurchaseNumber } from "@/lib/sequence";
 import { applyMovement } from "@/lib/stock";
+import { sellerFromPass } from "@/lib/offlinePass";
 
 /**
  * Purchases — goods received from a supplier or market.
@@ -96,15 +97,47 @@ const CreateSchema = z.object({
     .optional()
     .transform((v) => v || null),
   lines: z.array(LineSchema).min(1, "Add at least one item to receive."),
+  /**
+   * A delivery recorded on a till with no internet carries the id the till
+   * gave it, so sending it twice (a retry after a dropped line) books the
+   * stock once only.
+   */
+  clientId: z
+    .string()
+    .regex(/^c[a-z0-9]{24,32}$/, "That delivery id isn't valid.")
+    .optional(),
+  /**
+   * The offline pass of whoever recorded it on the till (see lib/offlinePass.ts).
+   * The purchase, its stock changes and any payment are put in their name.
+   */
+  offlinePass: z.string().max(2000).optional(),
 });
 
 export async function POST(request: Request) {
   return handle(async () => {
     const session = await requireTenantApi();
-    requirePermission(session.user, PERMISSIONS.PURCHASES_MANAGE);
     const orgId = session.org.id;
 
     const input = CreateSchema.parse(await readJson(request));
+
+    // Who recorded it: whoever is signed in, or the person whose offline pass
+    // it carries (recorded on the till with no internet). Their permissions
+    // apply and their name goes on the purchase and every stock change.
+    const actor = (input.offlinePass && (await sellerFromPass(input.offlinePass, orgId))) || session.user;
+    requirePermission(actor, PERMISSIONS.PURCHASES_MANAGE);
+
+    if (input.clientId) {
+      const already = await prisma.purchase.findUnique({
+        where: { id: input.clientId },
+        select: { id: true, reference: true, totalKobo: true, balanceKobo: true, paymentStatus: true, organizationId: true },
+      });
+      if (already) {
+        if (already.organizationId !== orgId) throw new AppError("That delivery id is already in use.", { status: 409 });
+        const { organizationId: _o, ...purchase } = already;
+        void _o;
+        return NextResponse.json({ ok: true, purchase, already: true }, { status: 200 });
+      }
+    }
 
     // ── Where the goods land ────────────────────────────────────────────────
     // A main admin may not be pinned to a branch, so the form can name one; a
@@ -209,7 +242,7 @@ export async function POST(request: Request) {
     // Paying for goods is a separate trust from receiving them: a storekeeper
     // can book in a delivery without being allowed to move money.
     if (amountPaidKobo > 0) {
-      requirePermission(session.user, PERMISSIONS.PURCHASES_PAY);
+      requirePermission(actor, PERMISSIONS.PURCHASES_PAY);
     }
     const balanceKobo = totalKobo - amountPaidKobo;
     const paymentStatus =
@@ -233,6 +266,7 @@ export async function POST(request: Request) {
 
       const purchase = await tx.purchase.create({
         data: {
+          ...(input.clientId ? { id: input.clientId } : {}),
           organizationId: orgId,
           branchId,
           supplierId: supplier.id,
@@ -248,7 +282,7 @@ export async function POST(request: Request) {
           paymentStatus,
           status: "RECEIVED",
           note: input.note,
-          createdById: session.user.id,
+          createdById: actor.id,
           items: {
             create: lines.map((l) => ({
               organizationId: orgId,
@@ -275,7 +309,7 @@ export async function POST(request: Request) {
           unitCostKobo: l.unitCostKobo,
           referenceType: "PURCHASE",
           referenceId: purchase.id,
-          userId: session.user.id,
+          userId: actor.id,
           batch: { batchNo: l.batchNo ?? null, expiryDate: l.expiryDate ?? null, source: "PURCHASE" },
         });
       }
@@ -300,7 +334,7 @@ export async function POST(request: Request) {
             before: { costPriceKobo: l.oldCostKobo },
             after: { costPriceKobo: newCost },
             source: "PURCHASE",
-            userName: session.user.name,
+            userName: actor.name,
           });
         }
       }
@@ -324,7 +358,7 @@ export async function POST(request: Request) {
             amountKobo: amountPaidKobo,
             method: input.paymentMethod,
             reference: input.paymentReference,
-            userId: session.user.id,
+            userId: actor.id,
             paidAt: now,
           },
         });

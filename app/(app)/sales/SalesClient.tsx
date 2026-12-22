@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import Link from "next/link";
+import { useUrlFilter } from "@/components/ui/useUrlFilter";
 import {
   Search,
   ScanLine,
@@ -67,10 +68,14 @@ export function SalesClient({
   truncated: boolean;
   totalCount: number;
 }) {
-  const [search, setSearch] = useState("");
-  const [method, setMethod] = useState<"all" | string>("all");
-  const [cashier, setCashier] = useState<"all" | string>("all");
-  const [hideVoided, setHideVoided] = useState(false);
+  // Kept in the page address too, so Back returns to the list as it was.
+  const [search, setSearch] = useUrlFilter("q", "");
+  const [method, setMethod] = useUrlFilter("method", "all");
+  const [cashier, setCashier] = useUrlFilter("cashier", "all");
+  const [hideVoidedRaw, setHideVoidedRaw] = useUrlFilter("hideVoided", "0");
+  const hideVoided = hideVoidedRaw === "1";
+  const setHideVoided = (v: boolean | ((prev: boolean) => boolean)) =>
+    setHideVoidedRaw((typeof v === "function" ? v(hideVoided) : v) ? "1" : "0");
 
   const fmtDay = useMemo(
     () => new Intl.DateTimeFormat("en-NG", { timeZone: timezone, day: "numeric", month: "short" }),

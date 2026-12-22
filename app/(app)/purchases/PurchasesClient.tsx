@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import Link from "next/link";
+import { useUrlFilter } from "@/components/ui/useUrlFilter";
 import { Plus, Search, ChevronRight } from "lucide-react";
 
 import { formatNaira } from "@/lib/money";
@@ -41,9 +42,13 @@ export function PurchasesClient({
   timezone: string;
   multiBranch: boolean;
 }) {
-  const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<StatusFilter>("all");
-  const [person, setPerson] = useState("");
+  // Kept in the page address too, so Back returns to the list as it was.
+  const [search, setSearch] = useUrlFilter("q", "");
+  const [statusRaw, setStatus] = useUrlFilter("status", "all");
+  const status: StatusFilter = (["all", "owing", "paid", "corrected"] as const).includes(statusRaw as StatusFilter)
+    ? (statusRaw as StatusFilter)
+    : "all";
+  const [person, setPerson] = useUrlFilter("by", "");
   const people = useMemo(() => [...new Set(initial.map((p) => p.enteredBy))].sort(), [initial]);
   const fmtWhen = useMemo(
     () => new Intl.DateTimeFormat("en-NG", { timeZone: timezone, dateStyle: "medium", timeStyle: "short" }),
