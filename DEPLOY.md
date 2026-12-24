@@ -104,6 +104,14 @@ Use a **different** `AUTH_SECRET` from your local one.
 
 Every time you `git push` after this, Vercel deploys the new version by itself.
 
+**Database updates happen on their own.** On a live (production) deploy, the build
+runs `prisma migrate deploy` first (`tools/migrate-on-deploy.mjs`), so the database
+always has what the new code needs. Preview deploys and builds on your own computer
+skip this step and never touch the live database. If an update fails, the deploy
+stops and the site keeps running the previous version; the reason is in the build
+log (Deployments, then the failed deploy, then Building). This needs `DIRECT_URL`
+set in Vercel, as in the table above.
+
 ## 5. Your own domain
 
 Vercel project, then **Settings, then Domains**, then add `your-domain.com`. Vercel shows the

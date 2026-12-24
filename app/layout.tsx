@@ -58,10 +58,10 @@ export const metadata: Metadata = {
   },
   robots: { index: true, follow: true },
   icons: {
-    icon: [
-      { url: "/icons/icon.svg", type: "image/svg+xml" },
-      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-    ],
+    // favicon.ico (app/favicon.ico) carries the browser-tab icon: a 16px one
+    // drawn pixel by pixel, plus 32 and 48px. No SVG icon here, because
+    // browsers would pick the SVG and scale it, which blurs at tab size.
+    icon: [{ url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
     apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
   },
   appleWebApp: { capable: true, title: "Coderswurld", statusBarStyle: "default" },

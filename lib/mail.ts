@@ -312,8 +312,9 @@ export function emailShell(options: {
 }): string {
   const { heading, preheader, body, footer, eyebrow } = options;
   const base = siteBase();
-  // A real image, not SVG: Gmail and Outlook do not show SVG in emails.
-  const markUrl = `${base}/icons/email-mark.png`;
+  // The whole logo as one real image, not SVG or live text: Gmail and Outlook
+  // do not show SVG, and they can't load the logo's lettering.
+  const logoUrl = `${base}/icons/email-logo.png`;
   const support = [
     process.env.SUPPORT_EMAIL?.trim()
       ? `<a href="mailto:${escapeHtml(process.env.SUPPORT_EMAIL.trim())}" style="color:${NAVY};text-decoration:none;">${escapeHtml(process.env.SUPPORT_EMAIL.trim())}</a>`
@@ -344,10 +345,7 @@ ${
       <!-- Header -->
       <tr>
         <td style="background:${NAVY};background-image:linear-gradient(135deg,${NAVY} 0%,${NAVY_DARK} 100%);border-radius:18px 18px 0 0;padding:22px 28px;">
-          <table role="presentation" cellpadding="0" cellspacing="0"><tr>
-            <td style="width:36px;height:36px;vertical-align:middle;"><img src="${markUrl}" width="36" height="36" alt="CW" style="display:block;border:0;border-radius:9px;width:36px;height:36px;color:#ffffff;font-size:13px;font-weight:800;font-family:${FONT};" /></td>
-            <td style="padding-left:12px;font-size:17px;font-weight:700;color:#ffffff;font-family:${FONT};letter-spacing:-0.2px;">Coderswurld <span style="color:#fdba74;">Inventory</span></td>
-          </tr></table>
+          <img src="${logoUrl}" width="232" height="36" alt="Coderswurld Inventory" style="display:block;border:0;width:232px;height:36px;color:#ffffff;font-size:17px;font-weight:700;font-family:${FONT};" />
         </td>
       </tr>
       <tr><td style="background:${ORANGE};height:4px;line-height:4px;font-size:0;">&nbsp;</td></tr>

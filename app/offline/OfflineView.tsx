@@ -148,7 +148,7 @@ export function OfflineView() {
       <header className="texture-waves bg-navy-950 text-white">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4">
           <div className="flex items-center gap-3">
-            <BrandMark size={36} ring />
+            <BrandMark size={36} inverted />
             <div>
               <p className="font-bold leading-tight">{state.kind === "ready" ? state.orgName : "Coderswurld Inventory"}</p>
               <p className="text-xs text-white/60">

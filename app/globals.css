@@ -890,6 +890,15 @@
    dark blue text on a dark blue page would vanish.
    ═══════════════════════════════════════════════════════════════════════════ */
 
+/* The Coderswurld logo: navy on light pages, near-white in dark mode. The
+   orange shelf in the mark keeps its colour either way. */
+.brand-ink {
+  color: #172554;
+}
+[data-theme="dark"] .brand-ink {
+  color: #f7f8fa;
+}
+
 [data-theme="dark"] {
   color-scheme: dark;
 
